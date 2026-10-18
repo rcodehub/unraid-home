@@ -390,7 +390,7 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `NOTIFY_DISCORD_WEBHOOK` | *(blank)* | Discord webhook address |
 | `NOTIFY_WEBHOOK_URL` | *(blank)* | Any address that takes a JSON POST |
 | `NOTIFY_SMTP_HOST` / `NOTIFY_SMTP_PORT` / `NOTIFY_SMTP_SECURITY` | *(blank)* / `587` / auto | Email server, port, `starttls` / `tls` / `none` |
-| `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASSWORD` | *(blank)* | SMTP login |
+| `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASSWORD` | *(blank)* | SMTP login. Gmail needs an [app password](https://myaccount.google.com/apppasswords), not your normal one |
 | `NOTIFY_SMTP_INSECURE_TLS` | `false` | Accept a self-signed mail server certificate |
 | `NOTIFY_EMAIL_FROM` / `NOTIFY_EMAIL_TO` | *(user)* / *(blank)* | Sender and recipients (comma-separated) |
 | `NOTIFY_EVENTS` | *(defaults)* | Starting selection of alert event ids |
@@ -426,6 +426,7 @@ What lives where: **container variables** hold secrets and connections (above). 
 - **No update badges:** the update-status file isn't mapped, or its format differs on your Unraid version; the Monitoring panel in Edit mode says which.
 - **Status dot red for an app that works:** the dot tests the *Remote URL* from this container; check the tunnel route, DNS and NPM host for that name.
 - **Page keeps jumping in Edit mode:** make sure you're on the latest image (automatic refresh is off while editing).
+- **Test alert fails with "Gmail refused the login":** Gmail never accepts your normal Google password here. Turn on 2-Step Verification, then create an app password at **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)** and paste the 16-character code into `NOTIFY_SMTP_PASSWORD`. (That page only exists once 2-Step Verification is on, and a Workspace admin can disable it for managed accounts.)
 - **Container log:** Docker tab → unraid-home → Logs shows failed logins, lockouts, NPM/Cloudflare changes and any settings warnings.
 
 ## Developing on a PC

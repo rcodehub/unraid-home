@@ -81,7 +81,7 @@ module.exports = function sendMail(cfg, msg) {
     const start = () => run().catch((e) => {
       let m = e.message;
       if (/gmail|googlemail/i.test(host) && /\b(534|535)\b|application-specific|username and password not accepted/i.test(m)) {
-        m = 'Gmail refused the login: it needs an app password (Google Account > Security > 2-Step Verification > App passwords), not your normal password';
+        m = 'Gmail refused the login: it needs an app password, not your normal password. Make one at https://myaccount.google.com/apppasswords (2-Step Verification must be on first)';
       }
       finish({ ok: false, error: m });
     });

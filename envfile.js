@@ -61,7 +61,7 @@ const OPTIONS = [
   ['NOTIFY_SMTP_PORT', '587', '587 = STARTTLS (default), 465 = TLS, 25 = plain relay'],
   ['NOTIFY_SMTP_SECURITY', 'starttls', 'starttls, tls or none (default depends on the port)'],
   ['NOTIFY_SMTP_USER', '', 'SMTP login, usually your email address'],
-  ['NOTIFY_SMTP_PASSWORD', '', 'SMTP password or app password'],
+  ['NOTIFY_SMTP_PASSWORD', '', 'SMTP password. Gmail needs an app password: https://myaccount.google.com/apppasswords'],
   ['NOTIFY_SMTP_INSECURE_TLS', 'false', 'true = accept a self-signed mail server certificate'],
   ['NOTIFY_EMAIL_FROM', '', 'Sender address (default: the SMTP user)'],
   ['NOTIFY_EMAIL_TO', 'me@example.com', 'Who gets email alerts; comma-separated'],

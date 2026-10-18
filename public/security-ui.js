@@ -3,6 +3,17 @@
 
 const secState = { rows: null, loading: false, error: '', busy: false, showAll: false, test: '' };
 
+// Google buries this page several menus deep, so link straight to it wherever an app password is mentioned.
+// No /u/<n>/ in the address: Google sends each visitor to whichever account they are signed in with.
+const APP_PASSWORD_URL = 'https://myaccount.google.com/apppasswords';
+function appPasswordLink(text = 'Google app passwords') {
+  const a = el('a', 'app-pw-link', text);
+  a.href = APP_PASSWORD_URL;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+
 async function secLoadActivity() {
   secState.loading = true;
   try { secState.rows = (await api('GET', 'api/activity')).events; secState.error = ''; }
@@ -32,7 +43,11 @@ function securityBox(d) {
   if (n.channels.length) {
     line.append('Sending to:');
     for (const c of n.channels) line.append(el('span', 'sec-chip on', c));
-    if (n.channels.includes('email')) line.append(el('span', 'hint', ' Gmail needs an app password, not your normal one.'));
+    if (n.channels.includes('email')) {
+      const h = el('span', 'hint', ' Gmail needs an app password, not your normal one — ');
+      h.append(appPasswordLink('create one'), '.');
+      line.append(h);
+    }
   } else {
     line.append(el('span', null, 'No alert channel is set up. Add one of NOTIFY_NTFY_URL, NOTIFY_GOTIFY_URL + NOTIFY_GOTIFY_TOKEN, NOTIFY_DISCORD_WEBHOOK, NOTIFY_WEBHOOK_URL, or email (NOTIFY_SMTP_HOST + NOTIFY_EMAIL_TO) to this container (they hold secrets, so they live in the container settings).'));
   }
@@ -64,6 +79,8 @@ function securityBox(d) {
         bad = Object.values(r.results).some((v) => v !== 'sent');
       } catch (e) { text = e.message; bad = true; }
       out.textContent = text; out.hidden = false; out.classList.toggle('bad', bad);
+      // A Gmail login failure is almost always the app-password one, so offer the page right there.
+      if (bad && /app password|app-specific/i.test(text)) { out.append(' '); out.append(appPasswordLink('Create an app password')); }
       toast(text);
       t.disabled = false;
     });
