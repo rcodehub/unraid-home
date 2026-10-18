@@ -1,0 +1,25 @@
+# Runtime data and secrets: never commit these
+dev-config/
+config/
+settings.json
+totp.json
+events.jsonl
+*.env
+.env*
+
+# Dependencies and build output
+node_modules/
+*.log
+npm-debug.log*
+
+# Local helpers and temporary files
+github-files/
+COPY_NEW_TEMPLATE.BAT
+*.bak
+*.tmp
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
