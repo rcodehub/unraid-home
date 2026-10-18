@@ -1,5 +1,7 @@
 # Server Home (unraid-home)
 
+> **Built entirely by AI.** This project was designed, written and tested entirely by Claude, an AI model made by Anthropic (Claude Sonnet 5.5, through Claude Code), working with its owner. The features have been tested, but not every situation has been, and no automated test replaces your own review. Before you expose it to the internet, do your own due diligence: read the Security section, keep the login on, use a strong password and 2FA, and check your Cloudflare, proxy and firewall settings yourself. You run it at your own risk.
+
 A lightweight, self-populating homepage for an [Unraid](https://unraid.net) server. It reads the Docker API, finds every container, and shows each one as a tile with the right link, icon and running status, then adds everything you'd want around that: groups, pages, themes, a login with optional authenticator sign-in, alerts, uptime and update indicators, and optional automation for Nginx Proxy Manager and Cloudflare so your apps are reachable from the internet with almost no manual work.
 
 It is one small Node.js process (no database, no npm dependencies) that stores everything in one folder, `/config`.
@@ -262,6 +264,8 @@ Set `NPM_URL` (the NPM **admin** address, e.g. `http://192.168.5.105:7818`), `NP
 `GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
 
 ## Security
+
+*This project was written entirely by AI and has not been tested in every situation. Treat the points below as a starting point and do your own due diligence before exposing it to the internet.*
 
 The page has a login and a set of hardening measures that apply whether or not you expose it to the internet. The step-by-step internet setup is in [Cloudflare and internet access](#cloudflare-and-internet-access).
 
