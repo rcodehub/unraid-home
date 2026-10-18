@@ -30,6 +30,7 @@ const CATALOG = [
   { id: 'uptime_up', label: 'A remote address answers again', def: true, prio: 3 },
   { id: 'container_stopped', label: 'A container stops', def: false, prio: 3 },
   { id: 'update_available', label: 'A container has a newer image available', def: false, prio: 2 },
+  { id: 'container_action', label: 'A container is started, stopped or restarted from this page', def: false, prio: 3 },
   { id: 'npm_created', label: 'Proxy hosts are created in Nginx Proxy Manager', def: false, prio: 2 },
   { id: 'cloudflare_changed', label: 'Cloudflare settings are changed by this app', def: false, prio: 3 },
 ];

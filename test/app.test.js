@@ -170,6 +170,22 @@ test('settings file in /config fills in options (and wins over container variabl
   assert.ok(!fs.existsSync(path.join(dir, 'server-home.env.example')), 'no files are created');
 });
 
+test('container controls: off by default, work when enabled, never on unknown names', async () => {
+  const off = client(base('open'));
+  assert.equal((await off('POST', '/api/containers/sonarr/restart', {})).status, 403);
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18631', CONFIG_DIR: path.join(tmp, 'ctl'), DOCKER_CONTROLS: 'true' });
+  await waitFor('http://127.0.0.1:18631/api/health');
+  const c = client('http://127.0.0.1:18631');
+  assert.equal((await c('GET', '/api/home')).json.dockerControls, true);
+  assert.equal((await c('POST', '/api/containers/sonarr/restart', {})).status, 200);
+  assert.equal((await c('POST', '/api/containers/sonarr/stop', {})).status, 200);
+  assert.equal((await c('POST', '/api/containers/sonarr/stop', {})).json.unchanged, true);
+  assert.equal((await c('POST', '/api/containers/sonarr/start', {})).status, 200);
+  assert.equal((await c('POST', '/api/containers/does-not-exist/start', {})).status, 404);
+  assert.equal((await c('POST', '/api/containers/..%2Fsonarr/start', {})).status, 404);
+  assert.ok((await c('GET', '/api/activity')).json.events.some((e) => e.type === 'container_action'));
+});
+
 test('totp matches the RFC 6238 test vector', () => {
   assert.equal(totp.hotp(Buffer.from('12345678901234567890'), 1, 8), '94287082');
 });

@@ -251,6 +251,7 @@ function groupSection(g, list, idx, order) {
     if (state.edit) makeDraggable(li, i);
     const href = safeHref(resolveHost(i.url || ''));
     if (!state.edit && href) { li.classList.add('has-copy'); li.append(copyButton(i, href)); }
+    if (!state.edit && state.data.dockerControls && i.kind === 'app' && !i.self) li.append(controlButton(i));
     if (!state.edit) attachTip(li, i);
     grid.append(li);
   }
@@ -940,7 +941,7 @@ $('#editor-reset').addEventListener('click', resetEditor);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
 // Don't refresh under the user while they're typing in an edit field or dragging a tile.
-const busy = () => $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
+const busy = () => $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
   (document.activeElement && document.activeElement.matches('#title-input, #page-layout, #groups input, #groups select'));
 // No automatic refreshing while editing; the page only changes when you do something.
 setInterval(() => { if (!document.hidden && !state.edit && !busy()) load(true); }, POLL_MS);
@@ -1245,4 +1246,67 @@ function backupBox(d) {
 
 if ('serviceWorker' in navigator && window.isSecureContext) {
   navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => { /* optional */ });
+}
+
+
+/* ----------------------------------------------------------------- Container controls (LAN only, DOCKER_CONTROLS=true) */
+
+const POWER_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.3 6.8a8 8 0 1 0 11.4 0"/></svg>';
+
+function controlButton(i) {
+  const b = el('button', 'ctl-btn');
+  b.type = 'button';
+  b.innerHTML = POWER_SVG;
+  b.title = `Start / stop / restart ${i.name}`;
+  b.setAttribute('aria-label', b.title);
+  b.setAttribute('aria-haspopup', 'menu');
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const running = i.state === 'running' || i.state === 'restarting' || i.state === 'paused';
+    const items = running
+      ? [['Restart', `Restart ${i.name}`, 'restart'], ['Stop', `Stop ${i.name}`, 'stop']]
+      : [['Start', `Start ${i.name}`, 'start']];
+    toggleActionMenu(b, items.map(([label, sub, act]) => ({ label, sub, fn: () => containerAction(i, act) })));
+  });
+  return b;
+}
+
+async function containerAction(i, act) {
+  if (act !== 'start' && !confirm(`${act === 'stop' ? 'Stop' : 'Restart'} ${i.name}?`)) return;
+  const past = { start: 'Started', stop: 'Stopped', restart: 'Restarted' }[act];
+  toast(`${act === 'start' ? 'Starting' : act === 'stop' ? 'Stopping' : 'Restarting'} ${i.name}…`);
+  ctlBusy = true;
+  try {
+    const r = await api('POST', `api/containers/${encodeURIComponent(i.id)}/${act}`, {});
+    toast(r.unchanged ? `${i.name} was already ${act === 'start' ? 'running' : 'stopped'}` : `${past} ${i.name}`);
+  } catch (e) { showBanner(e.message); setTimeout(() => showBanner(''), 12000); }
+  ctlBusy = false;
+  await load();
+}
+let ctlBusy = false;
+
+function toggleActionMenu(anchor, items) {
+  const menu = $('#copy-menu');
+  if (!menu.hidden && menu.anchor === anchor) { closeCopyMenu(); return; }
+  closeCopyMenu();
+  menu.replaceChildren();
+  for (const it of items) {
+    const item = el('button', 'copy-item');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.append(el('span', 'copy-label', it.label), el('span', 'copy-url', it.sub));
+    item.addEventListener('click', () => { closeCopyMenu(); it.fn(); });
+    menu.append(item);
+  }
+  menu.anchor = anchor;
+  menu.hidden = false;
+  anchor.setAttribute('aria-expanded', 'true');
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth, h = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))}px`;
+  let top = r.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  menu.style.top = `${top}px`;
+  menu.querySelector('button').focus();
 }

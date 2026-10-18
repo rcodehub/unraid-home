@@ -532,3 +532,15 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .sec-result { margin: 8px 0 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .sec-result.bad { color: #e5484d; }
 :root[data-mode="dark"] .sec-result.bad, :root.dark .sec-result.bad { color: #ff8a8a; }
+
+/* Start / stop / restart button (LAN, DOCKER_CONTROLS=true) */
+.ctl-btn {
+  position: absolute; right: 6px; top: 6px; z-index: 1;
+  display: grid; place-items: center; width: 22px; height: 22px; padding: 0; cursor: pointer;
+  color: var(--muted); background: var(--surface); border: 1px solid transparent; border-radius: 6px;
+  opacity: 0; transition: opacity .12s ease, color .12s ease, border-color .12s ease;
+}
+.grid > li:hover .ctl-btn, .ctl-btn:focus-visible, .ctl-btn[aria-expanded="true"] { opacity: 1; }
+.ctl-btn:hover, .ctl-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--border); }
+.ctl-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (hover: none) { .ctl-btn { opacity: .8; } }

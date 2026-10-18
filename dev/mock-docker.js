@@ -70,6 +70,17 @@ http.createServer((req, res) => {
     for (const n of (q.get('start') || '').split(',').filter(Boolean)) stop.delete(n);
     res.writeHead(200); return res.end('ok');
   }
+  const act = req.method === 'POST' && req.url.match(/^\/containers\/([^/?]+)\/(start|stop|restart)/);
+  if (act) { // simulate Docker's start/stop/restart (MOCK_DENY=1 answers 403 like a locked-down socket proxy)
+    if (process.env.MOCK_DENY) { res.writeHead(403); return res.end('forbidden'); }
+    const n = decodeURIComponent(act[1]);
+    const c = containers.find((x) => x.Names[0] === '/' + n);
+    if (!c) { res.writeHead(404); return res.end('{"message":"No such container"}'); }
+    const stopped = stop.has(n) || c.State !== 'running' && !stop.has(n) && false;
+    if (act[2] === 'start') { if (!stop.has(n) && c.State === 'running') { res.writeHead(304); return res.end(); } stop.delete(n); c.State = 'running'; c.Status = 'Up 1 second'; }
+    if (act[2] === 'stop') { if (stop.has(n) || c.State !== 'running') { res.writeHead(304); return res.end(); } stop.add(n); }
+    res.writeHead(204); return res.end();
+  }
   if (req.url.startsWith('/containers/json')) {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(current()));

@@ -51,6 +51,7 @@ const CFG = {
   cfAccessEmails: env('CLOUDFLARE_ACCESS_EMAILS', ''),
   cfApiBase: env('CLOUDFLARE_API_BASE', ''),
   npmSyncMinutes: Math.max(1, parseInt(env('NPM_SYNC_MINUTES', '10'), 10) || 10),
+  dockerControls: bool('DOCKER_CONTROLS', false),   // start / stop / restart buttons (needs write access to the Docker API)
   uptimeChecks: bool('UPTIME_CHECKS', true),        // check each tile's remote address every few minutes
   uptimeMinutes: Math.max(1, parseInt(env('UPTIME_MINUTES', '5'), 10) || 5),
   showStats: bool('SHOW_STATS', true),               // CPU / memory / disks strip at the top
@@ -86,9 +87,9 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 
 /* ------------------------------------------------------------------ Docker */
 
-function dockerRequest(apiPath) {
+function dockerRequest(apiPath, method = 'GET', timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
-    const opts = { path: apiPath, method: 'GET', headers: { Host: 'docker' } };
+    const opts = { path: apiPath, method, headers: { Host: 'docker' } };
     if (CFG.dockerHost.startsWith('unix://')) {
       opts.socketPath = CFG.dockerHost.slice('unix://'.length);
     } else {
@@ -101,12 +102,13 @@ function dockerRequest(apiPath) {
       res.setEncoding('utf8');
       res.on('data', (c) => { data += c; });
       res.on('end', () => {
-        if (res.statusCode >= 400) return reject(new Error(`Docker API ${res.statusCode}: ${data.trim()}`));
+        if (res.statusCode >= 400) { const e = new Error(`Docker API ${res.statusCode}: ${data.trim()}`); e.status = res.statusCode; return reject(e); }
+        if (method !== 'GET') return resolve({ status: res.statusCode });
         try { resolve(JSON.parse(data)); } catch (e) { reject(new Error('Bad JSON from Docker API')); }
       });
     });
     req.on('error', (e) => reject(new Error(`Cannot reach Docker at ${CFG.dockerHost}: ${e.message}`)));
-    req.setTimeout(5000, () => req.destroy(new Error('Docker API timed out')));
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('Docker API timed out')));
     req.end();
   });
 }
@@ -565,6 +567,7 @@ async function buildPayload(ctx) {
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
     monitor: remote ? null : { uptime: CFG.uptimeChecks, minutes: CFG.uptimeMinutes, updatesFile: updates.available(), items: uptime.all().map((x) => ({ ...x, name: (list.find((a) => a.id === x.id) || links.find((l) => l.id === x.id) || {}).name || x.id })) },
     notify: remote ? null : { channels: notify.channels(), catalog: notify.catalog.map((c) => ({ id: c.id, label: c.label })), chosen: notify.chosen() },
+    dockerControls: !remote && CFG.dockerControls && !!ctx && ctx.canEdit,
     cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
     npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, remote, auth: ctx ? sec.status(ctx) : { enabled: false },
@@ -845,6 +848,31 @@ async function handleApi(req, res, rawPath, ctx) {
     throw new HttpError(403, CFG.readOnly ? 'Editing is disabled (READ_ONLY=true)' : 'Editing is only allowed from your home network (REMOTE_READ_ONLY)');
   }
   loadSettings(); // pick up any hand edits before changing anything
+
+  // POST /api/containers/<name>/start|stop|restart   (LAN only, needs DOCKER_CONTROLS=true)
+  const cm = rawPath.match(/^\/api\/containers\/([^/]+)\/(start|stop|restart)$/);
+  if (cm && m === 'POST') {
+    if (!CFG.dockerControls) throw new HttpError(403, 'Container controls are turned off. Set DOCKER_CONTROLS=true on the container to enable them.');
+    let name;
+    try { name = decodeURIComponent(cm[1]); } catch { throw new HttpError(400, 'Bad container name'); }
+    const action = cm[2];
+    cache.at = 0; // look at the current list, not a cached one
+    const { apps } = await getApps();
+    const target = (apps || []).find((a) => a.id === name);
+    if (!target) throw new HttpError(404, `No container named "${name}"`);
+    if (target.self) throw new HttpError(400, 'This is the homepage itself; stop or restart it from the Unraid Docker tab.');
+    try {
+      const r = await dockerRequest(`/containers/${encodeURIComponent(target.id)}/${action}${action === 'start' ? '' : '?t=15'}`, 'POST', 45000);
+      events.add({ type: 'container_action', ip: ctx.ip, detail: `${name}: ${action}${r.status === 304 ? ' (nothing to do)' : ''}` });
+      console.log(`docker: ${action} ${name} from ${ctx.ip}${r.status === 304 ? ' (already in that state)' : ''}`);
+      cache.at = 0;
+      await getApps().catch(() => {});
+      return send(res, 200, { ok: true, unchanged: r.status === 304 });
+    } catch (e) {
+      const hint = e.status === 403 || e.status === 405 ? ' Docker refused it. If you use a socket proxy, it must allow POST and the start/stop/restart calls.' : '';
+      throw new HttpError(502, `Could not ${action} ${name}: ${e.message}.${hint}`);
+    }
+  }
 
   // POST /api/npm/plan  -> what would be created in Nginx Proxy Manager (changes nothing)
   // POST /api/npm/sync  { "ids": ["sonarr", ...] }  -> create the missing hosts (all of them if "ids" is left out)

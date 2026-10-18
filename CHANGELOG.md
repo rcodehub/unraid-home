@@ -10,4 +10,5 @@ First stable release.
 - Status dots (Remote URL uptime), unhealthy marks, update badges, server stats strip, activity log.
 - Alerts to ntfy, Gotify, Discord, a webhook or email, with selectable events.
 - Automatic Remote URLs from one main domain; Nginx Proxy Manager sync (create-only); Cloudflare helper (wildcard DNS, tunnel rule, optional Access).
+- Optional start / stop / restart buttons on tiles (LAN only, off by default: `DOCKER_CONTROLS=true`).
 - End-to-end test suite, CI test job, versioned image tags, Dependabot.

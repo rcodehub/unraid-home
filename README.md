@@ -10,6 +10,7 @@ It is one small Node.js process (no database, no npm dependencies) that stores e
 
 **Homepage**
 - Auto-discovers Docker containers and keeps tiles up to date as containers come and go. Link, icon, name and group come from your Unraid templates and optional container labels.
+- Optional start / stop / restart buttons on tiles (LAN only, off by default).
 - Edit mode (from your home network) to rename, regroup, hide, pin, re-icon (or upload an icon), add custom links, add pages (tabs), and arrange groups as a grid, list, row, compact, columns or free-form.
 - Hover summaries, one-click copy of an app's address, search, ten built-in themes with light/dark and a full custom theme editor (colours, glass effect, background image, custom CSS), export/import of themes and of all settings.
 - Installable as an app on a phone or desktop (when served over https).
@@ -29,7 +30,7 @@ It is one small Node.js process (no database, no npm dependencies) that stores e
 - **Nginx Proxy Manager sync**: creates the proxy host for every app (preview first, create-only).
 - **Cloudflare helper**: adds the wildcard DNS record, the tunnel rule and an optional Cloudflare Access login (preview first, add-only).
 
-It only ever reads the Docker API (`GET /containers/json`). It cannot start, stop, restart or change containers.
+By default it only reads the Docker API (`GET /containers/json`) and cannot change anything. Start / stop / restart buttons exist but are **off** until you set `DOCKER_CONTROLS=true`.
 
 ## Requirements
 
@@ -199,6 +200,12 @@ Edit mode shows recent sign-ins, failures, lockouts and changes (stored in `/con
 - **Update badges** use Unraid's own update check. Map `/var/lib/docker/unraid-update-status.json` to `/unraid-update-status.json` (read-only; the template has it). This file format is read from Unraid's current behaviour and may differ on your version; the Monitoring panel in Edit mode says whether it was understood.
 - The **stats strip** (CPU, memory, load, temperature, uptime, disks) reads `/proc` and `/sys`. For disks, map `/mnt/user` and `/mnt/cache` read-only (or set `STATS_DISKS="Array=/mnt/user,Cache=/mnt/cache"`). `SHOW_STATS=false` hides it.
 
+### Container controls (start, stop, restart)
+
+Optional and **off by default**. Set `DOCKER_CONTROLS=true` and every app tile gets a small power button (visible on hover, always on touch screens) when you're on your home network. It offers **Restart** and **Stop** for a running container, or **Start** for a stopped one; Stop and Restart ask for confirmation. It never appears over the internet or in the remote view, requires being signed in, and the server also refuses the request itself if it didn't come from your LAN or if `READ_ONLY=true`. The homepage can't stop itself (use the Unraid Docker tab for that), and only containers it can currently see are accepted. Each action is logged in the activity log and, if you tick it in the Security panel, can alert you.
+
+This needs more access than the rest of the app: starting and stopping containers is a *write* call to the Docker API, so the app can now change your containers, not only read them. The `:ro` flag on the socket mount does **not** limit this (Docker ignores it for API calls); that is true of the socket mount in general. If you point `DOCKER_HOST` at a socket proxy, it must allow it: for [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) set `CONTAINERS=1`, `POST=1` and `ALLOW_START=1`, `ALLOW_STOP=1`, `ALLOW_RESTARTS=1` (and keep everything else off). Leave `DOCKER_CONTROLS` off if you don't want the page to have this power.
+
 ### Pages, pins, icons, backup, app install
 - **Pages**: Edit mode > Pages. Add a second page and tabs appear; each group has a page menu in its header. Search looks across every page.
 - **Pin** (the star in Edit mode) puts a tile in a Pinned row on every page.
@@ -296,7 +303,7 @@ Remember each hostname still needs the tunnel route (a wildcard `*.example.com` 
 - **`ALLOWED_HOSTS`** (optional) — only answer to the host names you list; blocks DNS-rebinding tricks.
 - **Connection limits**: header size and timeouts are capped, request bodies and uploads are size-limited (uploads are checked by their real file signature), and only generated file names can be read from `/config/backgrounds`.
 - **Container**: the Unraid template adds `--security-opt=no-new-privileges`. If you want a read-only root filesystem too, add `--read-only --tmpfs /tmp` to Extra Parameters (the app only writes to `/config`).
-- **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). This app only ever calls `GET /containers/json`. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
+- **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). By default this app only calls `GET /containers/json`; with `DOCKER_CONTROLS=true` it also calls start / stop / restart. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
 - **Don't** forward a router port straight to this app; use the tunnel. If you do, the app treats traffic from public addresses as remote (Remote URLs only, no edits), but you lose Cloudflare's protections.
 - Keep the image updated; the build runs on every push, and Unraid's Docker tab shows when an update is ready.
 
@@ -316,6 +323,7 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `OPEN_IN_NEW_TAB` | `true` | Open apps in a new tab |
 | `READ_ONLY` | `false` | Hide Edit and block all changes |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker address, or `tcp://socket-proxy:2375` |
+| `DOCKER_CONTROLS` | `false` | `true` = start / stop / restart buttons on tiles (LAN only; needs Docker write access) |
 | `ICON_CDN` | dashboard-icons | Icon source; `{name}` = image name; blank disables |
 | `CACHE_SECONDS` | `5` | Minimum time between Docker scans |
 | `SHOW_STATS` / `STATS_DISKS` | `true` / auto | Stats strip; disks as `Array=/mnt/user,Cache=/mnt/cache` (folders must be mapped) |
