@@ -192,10 +192,10 @@ li.has-copy:not(:has(.dot)) .tile .text { padding-right: 24px; }
 
 .toast {
   position: fixed; z-index: 30; left: 50%; bottom: 24px; transform: translateX(-50%);
-  max-width: calc(100vw - 32px); padding: 9px 14px;
-  font-size: 13px; color: var(--accent-text); background: #1b1f24;
-  border-radius: 999px; box-shadow: 0 8px 24px rgb(0 0 0 / .3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: min(560px, calc(100vw - 32px)); padding: 10px 16px;
+  font-size: 13px; line-height: 1.4; color: #fff; background: #1b1f24; border: 1px solid rgb(255 255 255 / .18);
+  border-radius: 14px; box-shadow: 0 8px 24px rgb(0 0 0 / .4);
+  white-space: pre-wrap; overflow-wrap: anywhere; text-align: center;
 }
 .toast[hidden] { display: none; }
 
@@ -528,3 +528,7 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .tile-action-inline:hover { color: var(--accent); }
 .icon-upload-row { display: flex; align-items: center; gap: 10px; }
 .group.pinned h2 { color: var(--accent); }
+
+.sec-result { margin: 8px 0 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.sec-result.bad { color: #e5484d; }
+:root[data-mode="dark"] .sec-result.bad, :root.dark .sec-result.bad { color: #ff8a8a; }

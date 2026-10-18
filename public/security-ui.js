@@ -32,6 +32,7 @@ function securityBox(d) {
   if (n.channels.length) {
     line.append('Sending to:');
     for (const c of n.channels) line.append(el('span', 'sec-chip on', c));
+    if (n.channels.includes('email')) line.append(el('span', 'hint', ' Gmail needs an app password, not your normal one.'));
   } else {
     line.append(el('span', null, 'No alert channel is set up. Add one of NOTIFY_NTFY_URL, NOTIFY_GOTIFY_URL + NOTIFY_GOTIFY_TOKEN, NOTIFY_DISCORD_WEBHOOK, NOTIFY_WEBHOOK_URL, or email (NOTIFY_SMTP_HOST + NOTIFY_EMAIL_TO) to this container (they hold secrets, so they live in the container settings).'));
   }
@@ -52,13 +53,21 @@ function securityBox(d) {
   if (n.channels.length) {
     const b = el('div', 'sec-btns');
     const t = el('button', 'btn', 'Send a test alert'); t.type = 'button';
+    const out = el('p', 'sec-result'); out.setAttribute('role', 'status'); out.hidden = true;
     t.addEventListener('click', async () => {
       t.disabled = true;
-      try { const r = await api('POST', 'api/notify/test'); toast(Object.entries(r.results).map(([k, v]) => `${k}: ${v}`).join(' · ')); }
-      catch (e) { toast(e.message); }
+      let bad = false;
+      let text;
+      try {
+        const r = await api('POST', 'api/notify/test');
+        text = Object.entries(r.results).map(([k, v]) => `${k}: ${v}`).join('\n');
+        bad = Object.values(r.results).some((v) => v !== 'sent');
+      } catch (e) { text = e.message; bad = true; }
+      out.textContent = text; out.hidden = false; out.classList.toggle('bad', bad);
+      toast(text);
       t.disabled = false;
     });
-    b.append(t); box.append(b);
+    b.append(t); box.append(b, out);
   }
 
   /* ---- two-factor ---- */

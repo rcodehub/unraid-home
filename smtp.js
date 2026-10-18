@@ -78,7 +78,13 @@ module.exports = function sendMail(cfg, msg) {
       finish({ ok: true });
     };
 
-    const start = () => run().catch((e) => finish({ ok: false, error: e.message }));
+    const start = () => run().catch((e) => {
+      let m = e.message;
+      if (/gmail|googlemail/i.test(host) && /\b(534|535)\b|application-specific|username and password not accepted/i.test(m)) {
+        m = 'Gmail refused the login: it needs an app password (Google Account > Security > 2-Step Verification > App passwords), not your normal password';
+      }
+      finish({ ok: false, error: m });
+    });
     if (mode === 'tls') { const s = tls.connect(tlsOpts, start); attach(s); } else { const s = net.connect({ host, port }, start); attach(s); }
   });
 };

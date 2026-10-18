@@ -676,7 +676,7 @@ function toast(msg) {
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+  toastTimer = setTimeout(() => { t.hidden = true; }, Math.min(9000, 2200 + String(msg).length * 45));
 }
 
 document.addEventListener('click', (e) => {
