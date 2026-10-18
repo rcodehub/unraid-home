@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Server Home</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png">
+  <meta name="theme-color" content="#e8590c">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img src="favicon.svg" alt="" width="28" height="28">
+      <h1 id="title">Server Home</h1>
+      <input id="title-input" type="text" maxlength="100" aria-label="Page title" hidden>
+    </div>
+    <input id="search" type="search" placeholder="Search apps…   ( / )" autocomplete="off" spellcheck="false" aria-label="Search apps">
+    <div class="actions">
+      <select id="page-layout" class="btn" aria-label="How groups are arranged on the page" hidden>
+        <option value="stacked">Groups: stacked</option>
+        <option value="columns">Groups: side by side</option>
+        <option value="free">Groups: free-form</option>
+      </select>
+      <button id="mode-toggle" type="button" class="btn icon-only" aria-pressed="false" title="Toggle dark mode">☾</button>
+      <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false">Theme</button>
+      <button id="add-link" type="button" class="btn" hidden>+ Add link</button>
+      <button id="change-pw" type="button" class="btn" hidden>Password</button>
+      <button id="logout" type="button" class="btn" hidden>Log out</button>
+      <button id="edit-toggle" type="button" class="btn" aria-pressed="false">Edit</button>
+    </div>
+  </header>
+
+  <div id="stats" class="stats" aria-label="Server status" hidden></div>
+  <div id="banner" class="banner" role="alert" hidden></div>
+  <nav id="tabs" class="tabs" role="tablist" aria-label="Pages" hidden></nav>
+  <main id="groups" aria-live="polite"></main>
+  <footer id="footer" class="footer"></footer>
+  <aside id="theme-panel" class="theme-panel" aria-label="Theme" hidden>
+    <div class="tp-head"><h2>Theme</h2><button id="tp-close" type="button" class="icon-btn" aria-label="Close theme panel">✕</button></div>
+    <div id="tp-browse" class="tp-body">
+      <div class="tp-sec">Light / dark (this browser)</div>
+      <div id="tp-mode" class="tp-seg">
+        <button type="button" data-m="auto" aria-pressed="false">Auto</button>
+        <button type="button" data-m="light" aria-pressed="false">Light</button>
+        <button type="button" data-m="dark" aria-pressed="false">Dark</button>
+      </div>
+      <button id="tp-default" type="button" class="btn">Use this as the default for new visitors</button>
+      <div class="tp-sec">Themes</div>
+      <div id="tp-presets" class="tp-presets"></div>
+      <div class="tp-row">
+        <button id="tp-edit-btn" type="button" class="btn primary">Customize…</button>
+        <button id="tp-import" type="button" class="btn">Import</button>
+        <button id="tp-export" type="button" class="btn">Export</button>
+        <input id="tp-import-file" type="file" accept="application/json,.json" hidden>
+      </div>
+    </div>
+    <div id="tp-edit" hidden style="display:contents">
+      <div id="tp-edit-body" class="tp-body"></div>
+      <div class="tp-foot">
+        <button id="tp-save" type="button" class="btn primary">Save</button>
+        <button id="tp-discard" type="button" class="btn">Discard</button>
+        <span class="spacer"></span>
+        <button id="tp-delete" type="button" class="btn danger" hidden>Delete</button>
+      </div>
+    </div>
+  </aside>
+  <div id="tip" class="tip" role="tooltip" hidden></div>
+  <div id="copy-menu" class="copy-menu" role="menu" hidden></div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="pw-dialog">
+    <form id="pw-form" method="dialog" autocomplete="off">
+      <h2>Change password</h2>
+      <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
+      <label>New password <input name="next" type="password" autocomplete="new-password" minlength="12" required></label>
+      <label>New password again <input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
+      <p class="hint">At least 12 characters. A long phrase works well. Other signed-in devices will be signed out.</p>
+      <p id="pw-error" class="error" hidden></p>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="pw-cancel" class="btn">Cancel</button>
+        <button type="submit" class="btn primary">Change password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="tfa-dialog">
+    <div class="tfa-wrap">
+      <h2 id="tfa-title">Two-factor</h2>
+      <div id="tfa-body"></div>
+    </div>
+  </dialog>
+
+  <dialog id="editor">
+    <form id="editor-form" method="dialog">
+      <h2 id="editor-title">Edit</h2>
+      <p id="editor-sub" class="muted"></p>
+      <label>Name <input name="name" maxlength="100"></label>
+      <label>URL <input name="url" maxlength="2000" placeholder="http://[HOST]:8080/"></label>
+      <label>Remote URL <input name="remoteUrl" maxlength="2000" placeholder="https://app.example.com/"></label>
+      <p class="hint">The address used when you open the homepage over the internet (e.g. your Cloudflare tunnel hostname). Leave blank to use the automatic one (shown greyed out, if a Remote domain is set), or type <code>-</code> to keep this tile off the remote view.</p>
+      <label>Icon URL <input name="icon" maxlength="2000"></label>
+      <div class="row icon-upload-row">
+        <button type="button" id="icon-upload" class="btn">Upload an icon…</button>
+        <span id="icon-note" class="hint"></span>
+        <input type="file" id="icon-file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+      </div>
+      <div class="row">
+        <label>Group <input name="group" maxlength="60" list="group-list" placeholder="Pick or type a new group"></label>
+        <label class="check"><input type="checkbox" name="hidden"> Removed from homepage</label>
+        <label class="check"><input type="checkbox" name="pinned"> Pinned to the top</label>
+      </div>
+      <label>Description <input name="description" maxlength="200"></label>
+      <label>Summary (shown when you hover) <textarea name="summary" maxlength="400" rows="3" placeholder="What is this?"></textarea></label>
+      <p class="hint">Leave a field blank to use the auto-detected value. <code>[HOST]</code> becomes your server's address.</p>
+      <p id="editor-error" class="error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="editor-reset" class="btn danger">Reset</button>
+        <span class="spacer"></span>
+        <button type="button" id="editor-cancel" class="btn">Cancel</button>
+        <button type="submit" id="editor-save" class="btn primary">Save</button>
+      </div>
+    </form>
+    <datalist id="group-list"></datalist>
+  </dialog>
+
+  <script src="theme-ui.js"></script>
+  <script src="security-ui.js"></script>
+  <script src="monitor-ui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

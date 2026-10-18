@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Sign in</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png">
+  <meta name="theme-color" content="#e8590c">
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="login-page">
+  <main class="login-card">
+    <img src="favicon.svg" alt="" width="40" height="40">
+    <h1>Sign in</h1>
+    <form id="login-form" autocomplete="on">
+      <label><span id="pw-label">Password</span>
+        <input id="password" name="password" type="password" autocomplete="current-password" autofocus required maxlength="1024">
+      </label>
+      <label id="code-row" hidden>Or an authentication code (instead of the password)
+        <input id="code" name="code" type="text" inputmode="text" autocomplete="one-time-code" maxlength="40" spellcheck="false" placeholder="6-digit code or recovery code">
+      </label>
+      <p id="login-error" class="error" role="alert" hidden></p>
+      <button id="login-btn" type="submit" class="btn primary">Sign in</button>
+    </form>
+  </main>
+  <script src="login.js"></script>
+</body>
+</html>

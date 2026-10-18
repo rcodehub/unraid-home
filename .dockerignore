@@ -1,0 +1,6 @@
+dev
+dev-config
+unraid
+.github
+*.md
+node_modules

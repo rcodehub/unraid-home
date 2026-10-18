@@ -1,0 +1,1248 @@
+'use strict';
+
+const $ = (s, root = document) => root.querySelector(s);
+const state = { data: null, edit: false, query: '', editing: null, page: '' };
+try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
+const POLL_MS = 15000;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function hash(s) {
+  let h = 0;
+  for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return Math.abs(h);
+}
+
+// Replace [HOST] with HOST_IP, or the hostname you reached this page by.
+function resolveHost(url) {
+  if (!url) return '';
+  let h = (state.data && state.data.hostIp) || location.hostname;
+  if (h.includes(':') && !h.startsWith('[')) h = `[${h}]`; // IPv6
+  return url.replace(/\[HOST\]/gi, h);
+}
+
+const safeHref = (u) => (/^https?:\/\//i.test(u) ? u : '');
+// Tile icons may also be images uploaded to this app (icons/<hash>.png ...).
+const safeIconUrl = (u) => safeHref(u) || (/^icons\/[a-f0-9]{16}\.(png|jpe?g|webp|gif)$/.test(u) ? u : '');
+
+async function api(method, url, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && j.login) { location.href = 'login'; throw new Error('Login required'); }
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+/* ---------------------------------------------------------------- Loading */
+
+let lastSig = '';
+async function load(quiet) {
+  try {
+    const d = await api('GET', 'api/home');
+    // Everything except the live server stats decides whether the page needs redrawing.
+    const sig = JSON.stringify({ ...d, stats: null });
+    const same = sig === lastSig;
+    lastSig = sig;
+    state.data = d;
+    if (quiet && same) { renderStats(d); return; } // nothing changed: leave the page (and your scroll position) alone
+    const y = window.scrollY;
+    render();
+    if (y) window.scrollTo(0, y);
+  } catch (e) {
+    showBanner(`Could not load the homepage: ${e.message}`);
+  }
+}
+
+function showBanner(msg) {
+  const b = $('#banner');
+  b.textContent = msg || '';
+  b.hidden = !msg;
+}
+
+/* -------------------------------------------------------------- Rendering */
+
+function allItems() {
+  const d = state.data;
+  return [
+    ...d.apps.map((a) => ({ ...a, kind: 'app' })),
+    ...d.links.map((l) => ({ ...l, kind: 'link', state: 'link' })),
+  ];
+}
+
+function render() {
+  const d = state.data;
+  if (!d) return;
+  hideTip();
+  document.title = d.title;
+  themeSync(d);
+  $('#title').textContent = d.title;
+  $('#title').hidden = state.edit;
+  const ti = $('#title-input');
+  ti.hidden = !state.edit;
+  if (document.activeElement !== ti) ti.value = d.title;
+  $('#edit-toggle').hidden = d.readOnly;
+  $('#add-link').hidden = d.readOnly || !state.edit;
+  $('#logout').hidden = !(d.auth && d.auth.enabled);
+  $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
+  document.body.classList.toggle('editing', state.edit);
+
+  showBanner([
+    d.error && `Docker scan failed: ${d.error}. Showing the last known list.`,
+    d.settingsError && `settings.json can't be read (${d.settingsError}). Changes won't be saved until it's fixed.`,
+  ].filter(Boolean).join(' '));
+
+  const q = state.query.trim().toLowerCase();
+  const items = allItems()
+    .filter((i) => state.edit || !i.hidden)
+    .filter((i) => !q || [i.name, i.image, i.group, i.description, i.id]
+      .some((v) => v && String(v).toLowerCase().includes(q)));
+
+  // Groups in the saved order (server sends it), each with its tiles A–Z.
+  const byGroup = new Map((d.groups || []).map((g) => [g, []]));
+  for (const i of items) {
+    if (!byGroup.has(i.group)) byGroup.set(i.group, []);
+    byGroup.get(i.group).push(i);
+  }
+  const order = [...byGroup.keys()];
+
+  // Pages (tabs): each group lives on one page; searching looks across all of them.
+  const pages = d.pages || [];
+  const tabsOn = pages.length > 1;
+  const pageOf = (g) => (d.groupPages && d.groupPages[g] && pages.includes(d.groupPages[g]) ? d.groupPages[g] : pages[0]);
+  state.pageOf = tabsOn ? pageOf : () => '';
+  if (tabsOn && !pages.includes(state.page)) state.page = pages[0];
+  renderTabs(pages, tabsOn && !q, order, byGroup, pageOf);
+  const onPage = (g) => !tabsOn || !!q || pageOf(g) === state.page;
+
+  const main = $('#groups');
+  main.replaceChildren();
+  main.className = `page-${d.pageLayout || 'stacked'}`;
+  const pl = $('#page-layout');
+  pl.hidden = d.readOnly || !state.edit;
+  pl.value = d.pageLayout || 'stacked';
+  const free = d.pageLayout === 'free';
+  const host = free ? el('div', 'canvas') : main;
+  let shown = 0;
+  // Pinned favourites sit above everything, on every page.
+  const pinned = items.filter((i) => i.pinned && !i.hidden).sort((x, y) => x.name.localeCompare(y.name));
+  if (pinned.length && !state.edit && !q) main.append(pinnedSection(pinned));
+  order.forEach((g, idx) => {
+    if (!onPage(g)) return;
+    const list = byGroup.get(g).sort((a, b) => a.name.localeCompare(b.name));
+    if (!list.length && (!state.edit || q)) return; // empty groups only show while editing
+    host.append(groupSection(g, list, idx, order));
+    shown += list.length;
+  });
+  if (free) { main.append(host); layoutFree(host); } else if (state.ro) { state.ro.disconnect(); state.ro = null; }
+  if (!shown && !state.edit) {
+    main.append(el('p', 'empty', q ? `No apps match “${state.query}”.`
+      : d.remote ? 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.' : 'No apps found yet.'));
+  }
+  renderStats(d);
+  if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmBox(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
+
+  // Remembered containers that are no longer on the server
+  if (state.edit && d.missing && d.missing.length) {
+    const section = el('section', 'group missing');
+    section.append(el('h2', null, 'Remembered, not on this server'));
+    section.append(el('p', 'hint', 'Settings for removed containers are kept so they come back as you left them if you reinstall. Forget any you no longer need.'));
+    const grid = el('ul', 'grid');
+    for (const mi of d.missing.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+      const li = el('li');
+      const card = el('div', 'tile no-url is-missing');
+      card.append(iconEl(mi));
+      const text = el('div', 'text');
+      text.append(el('span', 'name', mi.name), el('span', 'sub', shortImage(mi.image) || mi.id));
+      card.append(text);
+      const btn = el('button', 'tile-action', 'Forget');
+      btn.type = 'button';
+      btn.title = `Delete saved settings for ${mi.id}`;
+      btn.addEventListener('click', () => forget(mi));
+      li.append(card, btn);
+      grid.append(li);
+    }
+    section.append(grid);
+    main.append(section);
+  }
+
+  // Group suggestions for the editor
+  const dl = $('#group-list');
+  dl.replaceChildren(...order.map((g) => {
+    const o = document.createElement('option'); o.value = g; return o;
+  }));
+
+  const running = d.apps.filter((a) => a.state === 'running').length;
+  const when = d.scannedAt ? new Date(d.scannedAt).toLocaleTimeString() : '—';
+  $('#footer').textContent = d.remote ? `${d.apps.length + d.links.length} shared link${d.apps.length + d.links.length === 1 ? '' : 's'} · remote view`
+    : `${running} of ${d.apps.length} containers running · last scan ${when}`;
+}
+
+/* ---------------------------------------------------------------- Groups */
+
+const DRAG_TYPE = 'application/x-unraid-home-tile';
+const LAYOUTS = [['grid', 'Grid'], ['list', 'List ↕'], ['row', 'Row ↔'], ['compact', 'Compact']];
+const LAYOUT_HELP = 'Grid: tiles wrap across the width · List ↕: one per line, vertical · Row ↔: one horizontal, scrolling line · Compact: small tiles';
+const layoutOf = (g) => (state.data.layouts && state.data.layouts[g]) || 'grid';
+
+function groupSection(g, list, idx, order) {
+  const section = el('section', 'group');
+  section.dataset.group = g;
+
+  if (state.edit) {
+    const head = el('div', 'group-head');
+    const name = el('input', 'group-name');
+    name.value = g;
+    name.maxLength = 60;
+    name.setAttribute('aria-label', `Group name: ${g}`);
+    name.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') name.blur();
+      else if (e.key === 'Escape') { name.value = g; name.blur(); }
+    });
+    name.addEventListener('change', () => renameGroup(g, name.value.trim(), order, name));
+
+    const count = el('span', 'group-count', `${list.length}`);
+    count.title = `${list.length} item${list.length === 1 ? '' : 's'}`;
+
+    const layout = el('select', 'layout-select');
+    layout.title = `Layout for “${g}”\n${LAYOUT_HELP}`;
+    layout.setAttribute('aria-label', `Layout for group ${g}`);
+    for (const [value, label] of LAYOUTS) {
+      const o = el('option', null, label);
+      o.value = value;
+      layout.append(o);
+    }
+    layout.value = layoutOf(g);
+    layout.addEventListener('change', () => act(() => api('PUT', 'api/groups/layout', { name: g, layout: layout.value })));
+
+    const up = iconButton('↑', `Move “${g}” up`, neighborIdx(order, idx, -1) < 0, () => moveGroup(order, idx, -1));
+    const down = iconButton('↓', `Move “${g}” down`, neighborIdx(order, idx, 1) < 0, () => moveGroup(order, idx, 1));
+    const moveTo = g === 'Apps' ? order.find((x) => x !== g) : 'Apps';
+    const del = iconButton('✕', `Delete group “${g}”`, list.length > 0 && !moveTo, () => deleteGroup(g, list.length, moveTo));
+    del.classList.add('danger');
+    up.classList.add('move-btn'); down.classList.add('move-btn');
+    const grip = el('span', 'icon-btn grip', '⠿');
+    grip.title = state.data.pageLayout === 'free' ? `Drag to place “${g}” anywhere` : `Drag to reorder “${g}”`;
+    grip.setAttribute('aria-hidden', 'true');
+    const pageSel = pageSelect(g);
+    head.append(grip, name, count, el('span', 'spacer'), ...(pageSel ? [pageSel] : []), layout, up, down, del);
+    if (state.data.pageLayout === 'free') freeDrag(grip, section, 'move');
+    else orderDrag(grip, section, g, order);
+    section.append(head);
+  } else {
+    section.append(el('h2', null, g));
+  }
+
+  const grid = el('ul', `grid layout-${layoutOf(g)}`);
+  for (const i of list) {
+    const li = el('li');
+    li.append(tile(i));
+    if (state.edit && i.kind === 'app') li.append(visibilityButton(i));
+    if (state.edit && !i.builtin && i.id) li.append(pinButton(i));
+    if (state.edit) makeDraggable(li, i);
+    const href = safeHref(resolveHost(i.url || ''));
+    if (!state.edit && href) { li.classList.add('has-copy'); li.append(copyButton(i, href)); }
+    if (!state.edit) attachTip(li, i);
+    grid.append(li);
+  }
+  if (state.edit && !list.length) grid.append(el('li', 'drop-hint', 'Drag apps here'));
+  section.append(grid);
+  if (state.edit) makeDropTarget(section, g);
+  if (state.edit && state.data.pageLayout === 'free') {
+    const rh = el('div', 'resize-handle');
+    rh.title = 'Drag to change width';
+    section.append(rh);
+    freeDrag(rh, section, 'resize');
+  }
+  return section;
+}
+
+function iconButton(text, label, disabled, onClick) {
+  const b = el('button', 'icon-btn', text);
+  b.type = 'button';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  b.disabled = disabled;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function remoteBox(d) {
+  const box = el('form', 'remote-box');
+  const label = el('label', null, 'Remote domain');
+  const input = el('input');
+  input.type = 'text';
+  input.maxLength = 253;
+  input.placeholder = d.remoteDomainDefault || 'example.com';
+  input.value = d.remoteDomain || '';
+  input.setAttribute('autocomplete', 'off');
+  input.setAttribute('spellcheck', 'false');
+  label.append(input);
+  const domain = d.remoteDomain || d.remoteDomainDefault;
+  const hint = el('p', 'hint', domain
+    ? `Every app with a web UI gets https://<container-name>.${domain} as its Remote URL unless you give it its own (or type - in its Remote URL box to keep it off the remote view). Tiles only appear over the internet once they have a Remote URL.`
+    : 'Optional. Enter your main domain (e.g. example.com) and every app with a web UI gets https://<container-name>.example.com as its Remote URL automatically. You can still override or exclude any tile.');
+  box.append(label, hint);
+  const save = () => {
+    if (input.value.trim() === (d.remoteDomain || '')) return;
+    act(() => api('PUT', 'api/settings', { remoteDomain: input.value.trim() }));
+  };
+  input.addEventListener('change', save);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
+  box.addEventListener('submit', (e) => e.preventDefault());
+  return box;
+}
+
+/* Nginx Proxy Manager sync: preview, then create the missing proxy hosts. */
+const npmState = { plan: null, results: null, busy: false, error: '', picked: new Set() };
+
+async function npmCall(kind) {
+  npmState.busy = true; npmState.error = ''; render();
+  try {
+    const ids = kind === 'sync' ? [...npmState.picked] : undefined;
+    const r = await api('POST', `api/npm/${kind}`, kind === 'sync' ? { ids } : {});
+    npmState.plan = { rows: r.rows, counts: r.counts, forwardHost: r.forwardHost || (npmState.plan && npmState.plan.forwardHost) };
+    npmState.results = r.results || null;
+    npmState.picked = new Set(r.rows.filter((x) => x.status === 'new').map((x) => x.id));
+    if (r.results) {
+      const ok = r.results.filter((x) => x.ok).length, bad = r.results.length - ok;
+      toast(bad ? `Created ${ok}, ${bad} failed` : `Created ${ok} proxy host${ok === 1 ? '' : 's'}`);
+    }
+  } catch (e) {
+    npmState.error = e.message;
+  } finally {
+    npmState.busy = false; render();
+  }
+}
+
+function npmBox(d) {
+  const n = d.npm;
+  if (!n) return document.createDocumentFragment();
+  const box = el('section', 'remote-box npm-box');
+  box.append(el('h3', 'npm-title', 'Nginx Proxy Manager'));
+  if (!n.configured) {
+    box.append(el('p', 'hint', 'Not set up. Add NPM_URL, NPM_USER and NPM_PASSWORD to this container (use a separate NPM user that can manage Proxy Hosts) and this panel will create the proxy hosts for you.'));
+    return box;
+  }
+  box.append(el('p', 'hint', `Creates a proxy host in ${n.url} for every app that has a Remote URL, forwarding to ${n.forwardHost || 'the server'} on the app's port. Hosts that already exist are never changed or deleted.${n.auto ? ' Automatic sync is on: new apps are added every few minutes.' : ''}`));
+
+  const bar = el('div', 'npm-bar');
+  const prev = el('button', 'btn', npmState.busy ? 'Working…' : (npmState.plan ? 'Refresh preview' : 'Preview'));
+  prev.type = 'button'; prev.disabled = npmState.busy;
+  prev.addEventListener('click', () => npmCall('plan'));
+  bar.append(prev);
+  const p = npmState.plan;
+  if (p && p.counts.new) {
+    const go = el('button', 'btn primary', `Create ${npmState.picked.size} proxy host${npmState.picked.size === 1 ? '' : 's'}`);
+    go.type = 'button'; go.disabled = npmState.busy || !npmState.picked.size;
+    go.addEventListener('click', () => npmCall('sync'));
+    bar.append(go);
+  }
+  box.append(bar);
+  if (npmState.error) box.append(el('p', 'npm-error', npmState.error));
+
+  if (p) {
+    if (!p.rows.length) box.append(el('p', 'hint', 'Nothing to create: no app has both a web UI and a Remote URL yet. Set the Remote domain above, or give an app its own Remote URL.'));
+    const failed = new Map((npmState.results || []).filter((x) => !x.ok).map((x) => [x.id, x.error]));
+    const made = new Set((npmState.results || []).filter((x) => x.ok).map((x) => x.id));
+    const list = el('div', 'npm-rows');
+    const label = { new: 'new', exists: 'in place', differs: 'differs', duplicate: 'duplicate' };
+    for (const r of p.rows) {
+      const row = el('div', `npm-row npm-${r.status}`);
+      if (r.status === 'new') {
+        const cb = el('input'); cb.type = 'checkbox'; cb.checked = npmState.picked.has(r.id);
+        cb.setAttribute('aria-label', `Create ${r.domain}`);
+        cb.addEventListener('change', () => { if (cb.checked) npmState.picked.add(r.id); else npmState.picked.delete(r.id); render(); });
+        row.append(cb);
+      } else row.append(el('span', 'npm-pad'));
+      const main = el('div', 'npm-main');
+      main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}  ·  ${r.name}`));
+      const note = failed.get(r.id) || r.detail;
+      if (note) main.append(el('div', 'npm-note', note));
+      row.append(main, el('span', 'npm-badge', made.has(r.id) ? 'created' : label[r.status]));
+      list.append(row);
+    }
+    box.append(list);
+  }
+  return box;
+}
+
+const cfState = { busy: false, plan: null, results: null, error: '' };
+async function cfCall(kind) {
+  cfState.busy = true; cfState.error = ''; render();
+  try {
+    const r = await api('POST', `api/cloudflare/${kind}`, {});
+    cfState.plan = r; cfState.results = r.results || null;
+  } catch (e) { cfState.error = e.message; }
+  cfState.busy = false; render();
+}
+function cfBox(d) {
+  const c = d.cloudflare;
+  if (!c) return document.createDocumentFragment();
+  const box = el('section', 'remote-box npm-box');
+  box.append(el('h3', 'npm-title', 'Cloudflare'));
+  if (!c.configured) {
+    box.append(el('p', 'hint', 'Not set up. Add CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID to this container and this panel can add the wildcard DNS record and tunnel rule for your Remote domain (see the README for the token permissions).'));
+    return box;
+  }
+  if (!c.domain) { box.append(el('p', 'hint', 'Set the Remote domain above first; that is the domain this panel sets up.')); return box; }
+  box.append(el('p', 'hint', `Sets up *.${c.domain} once: a wildcard DNS record, a tunnel rule to ${c.service}${c.access ? ', and a Cloudflare Access login' : ''}. It only adds what is missing and never edits or deletes anything.`));
+  const bar = el('div', 'npm-bar');
+  const prev = el('button', 'btn', cfState.busy ? 'Working…' : (cfState.plan ? 'Refresh preview' : 'Preview'));
+  prev.type = 'button'; prev.disabled = cfState.busy;
+  prev.addEventListener('click', () => cfCall('plan'));
+  bar.append(prev);
+  const p = cfState.plan;
+  const todo = p ? p.rows.filter((r) => r.status === 'new').length : 0;
+  if (todo) {
+    const go = el('button', 'btn primary', `Add ${todo} item${todo === 1 ? '' : 's'}`);
+    go.type = 'button'; go.disabled = cfState.busy;
+    go.addEventListener('click', () => { if (confirm('Make these changes in your Cloudflare account?')) cfCall('apply'); });
+    bar.append(go);
+  }
+  box.append(bar);
+  if (cfState.error) box.append(el('p', 'npm-error', cfState.error));
+  if (p) {
+    const failed = new Map((cfState.results || []).filter((x) => !x.ok).map((x) => [x.step, x.detail]));
+    const list = el('div', 'npm-rows');
+    const label = { new: 'to add', exists: 'in place', differs: 'differs', error: 'problem' };
+    for (const r of p.rows) {
+      const row = el('div', `npm-row npm-${r.status === 'error' ? 'differs' : r.status}`);
+      row.append(el('span', 'npm-pad'));
+      const m = el('div', 'npm-main');
+      m.append(el('div', 'npm-domain', r.label), el('div', 'npm-note', failed.get(r.step) || r.detail));
+      row.append(m, el('span', 'npm-badge', label[r.status] || r.status));
+      list.append(row);
+    }
+    box.append(list);
+  }
+  return box;
+}
+
+function newGroupForm() {
+  const form = el('form', 'new-group');
+  const input = el('input');
+  input.placeholder = 'New group name';
+  input.maxLength = 60;
+  input.setAttribute('aria-label', 'New group name');
+  const btn = el('button', 'btn', '+ Add group');
+  btn.type = 'submit';
+  form.append(input, btn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = input.value.trim();
+    if (!name) { input.focus(); return; }
+    await act(() => api('POST', 'api/groups', { name }));
+  });
+  return form;
+}
+
+async function act(fn) {
+  try { await fn(); await load(); } catch (err) { showBanner(err.message); }
+}
+
+function renameGroup(from, to, order, input) {
+  if (!to || to === from) { input.value = from; return; }
+  if (order.includes(to) && !confirm(`“${to}” already exists. Merge “${from}” into it?`)) { input.value = from; return; }
+  act(() => api('POST', 'api/groups/rename', { from, to }));
+}
+
+// The next group in that direction that is on the same page (the others aren't on screen).
+function neighborIdx(order, idx, dir) {
+  const pageOf = state.pageOf || (() => '');
+  for (let j = idx + dir; j >= 0 && j < order.length; j += dir) if (pageOf(order[j]) === pageOf(order[idx])) return j;
+  return -1;
+}
+function moveGroup(order, idx, dir) {
+  const j = neighborIdx(order, idx, dir);
+  if (j < 0) return;
+  const next = order.slice();
+  [next[idx], next[j]] = [next[j], next[idx]];
+  act(() => api('PUT', 'api/groups', { order: next }));
+}
+
+function pageSelect(g) {
+  const pages = (state.data && state.data.pages) || [];
+  if (pages.length < 2) return null;
+  const sel = el('select', 'layout-select');
+  sel.title = `Which page “${g}” appears on`;
+  sel.setAttribute('aria-label', `Page for group ${g}`);
+  for (const p of pages) { const o = el('option', null, p); o.value = p; sel.append(o); }
+  sel.value = (state.pageOf && state.pageOf(g)) || pages[0];
+  sel.addEventListener('change', () => act(() => api('PUT', 'api/groups/page', { name: g, page: sel.value })));
+  return sel;
+}
+
+function renderTabs(pages, on, order, byGroup, pageOf) {
+  const nav = $('#tabs');
+  nav.replaceChildren();
+  nav.hidden = !on && !(pages.length > 1 && !state.query.trim());
+  if (nav.hidden) return;
+  for (const p of pages) {
+    const b = el('button', 'tab', p);
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    const active = p === state.page;
+    b.setAttribute('aria-selected', String(active));
+    if (active) b.classList.add('active');
+    // Over the internet, hide pages with nothing to show.
+    const has = order.some((g) => pageOf(g) === p && byGroup.get(g).length);
+    if (!has && !state.edit) b.hidden = true;
+    b.addEventListener('click', () => { state.page = p; try { localStorage.setItem('uh-page', p); } catch { /* ignore */ } render(); });
+    nav.append(b);
+  }
+}
+
+function pinnedSection(list) {
+  const section = el('section', 'group pinned');
+  section.append(el('h2', null, '★ Pinned'));
+  const grid = el('ul', 'grid layout-grid');
+  for (const i of list) {
+    const li = el('li');
+    li.append(tile(i));
+    const href = safeHref(resolveHost(i.url || ''));
+    if (href) { li.classList.add('has-copy'); li.append(copyButton(i, href)); }
+    attachTip(li, i);
+    grid.append(li);
+  }
+  section.append(grid);
+  return section;
+}
+
+function pinButton(i) {
+  const b = el('button', 'tile-pin', i.pinned ? '★' : '☆');
+  b.type = 'button';
+  b.title = i.pinned ? `Unpin ${i.name}` : `Pin ${i.name} to the top of every page`;
+  b.setAttribute('aria-pressed', String(!!i.pinned));
+  b.addEventListener('click', () => act(() => api('PUT', `api/${i.kind === 'app' ? 'apps' : 'links'}/${encodeURIComponent(i.id)}/pinned`, { pinned: !i.pinned })));
+  return b;
+}
+
+function deleteGroup(name, count, moveTo) {
+  const msg = count
+    ? `Delete “${name}”? Its ${count} item${count === 1 ? '' : 's'} will move to “${moveTo}”.`
+    : `Delete the empty group “${name}”?`;
+  if (!confirm(msg)) return;
+  act(() => api('POST', 'api/groups/delete', { name, moveTo }));
+}
+
+function makeDraggable(li, i) {
+  li.draggable = true;
+  li.classList.add('draggable');
+  li.querySelector('a.tile').draggable = false; // drag the whole card, not the link URL
+  li.addEventListener('dragstart', (e) => {
+    state.dragging = true;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(DRAG_TYPE, JSON.stringify({ kind: i.kind, id: i.id, from: i.group }));
+    e.dataTransfer.setData('text/plain', i.name);
+    requestAnimationFrame(() => li.classList.add('dragging'));
+  });
+  li.addEventListener('dragend', () => {
+    state.dragging = false;
+    li.classList.remove('dragging');
+    document.querySelectorAll('.drop-target').forEach((s) => s.classList.remove('drop-target'));
+  });
+}
+
+function makeDropTarget(section, group) {
+  const ours = (e) => e.dataTransfer && [...e.dataTransfer.types].includes(DRAG_TYPE);
+  section.addEventListener('dragover', (e) => {
+    if (!ours(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    section.classList.add('drop-target');
+  });
+  section.addEventListener('dragleave', (e) => {
+    if (!section.contains(e.relatedTarget)) section.classList.remove('drop-target');
+  });
+  section.addEventListener('drop', (e) => {
+    if (!ours(e)) return;
+    e.preventDefault();
+    section.classList.remove('drop-target');
+    let t;
+    try { t = JSON.parse(e.dataTransfer.getData(DRAG_TYPE)); } catch { return; }
+    if (t.from === group) return;
+    act(() => api('PUT', 'api/move', { kind: t.kind, id: t.id, group }));
+  });
+}
+
+/* ------------------------------------------------------------ Copy links */
+
+const COPY_SVG = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
+
+// Copy choices for a link — root address only, never the path or query:
+//   "http://192.168.5.105:8989", "http://192.168.5.105", "192.168.5.105:8989"
+function copyOptions(href) {
+  let u;
+  try { u = new URL(href); } catch { return [['Copy URL', href]]; }
+  const scheme = `${u.protocol}//`;
+  const opts = [];
+  if (u.port) {
+    opts.push(['Copy with port', u.origin]);
+    opts.push(['Copy without port', `${scheme}${u.hostname}`]);
+  } else {
+    opts.push(['Copy URL', u.origin]);
+  }
+  opts.push([`Copy without ${scheme}`, u.host]); // host includes :port when there is one
+  return opts;
+}
+
+function copyButton(i, href) {
+  const b = el('button', 'copy-btn');
+  b.type = 'button';
+  b.innerHTML = COPY_SVG;
+  const opts = copyOptions(href);
+  const label = `Copy ${i.name} address`;
+  b.title = label;
+  b.setAttribute('aria-label', label);
+  if (opts.length > 1) b.setAttribute('aria-haspopup', 'menu');
+  b.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (opts.length > 1) toggleCopyMenu(b, opts);
+    else copyText(opts[0][1]);
+  });
+  return b;
+}
+
+function toggleCopyMenu(anchor, opts) {
+  const menu = $('#copy-menu');
+  if (!menu.hidden && menu.anchor === anchor) { closeCopyMenu(); return; }
+  closeCopyMenu(); // a different tile's menu may be open
+  menu.replaceChildren();
+  for (const [label, url] of opts) {
+    const item = el('button', 'copy-item');
+    item.type = 'button';
+    item.setAttribute('role', 'menuitem');
+    item.append(el('span', 'copy-label', label), el('span', 'copy-url', url));
+    item.addEventListener('click', () => { closeCopyMenu(); copyText(url); });
+    menu.append(item);
+  }
+  menu.anchor = anchor;
+  menu.hidden = false;
+  anchor.setAttribute('aria-expanded', 'true');
+  // Position under the button, kept inside the viewport.
+  const r = anchor.getBoundingClientRect();
+  const w = menu.offsetWidth;
+  const h = menu.offsetHeight;
+  let left = Math.min(r.right - w, window.innerWidth - w - 8);
+  left = Math.max(8, left);
+  let top = r.bottom + 6;
+  if (top + h > window.innerHeight - 8) top = Math.max(8, r.top - h - 6);
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  menu.querySelector('button').focus();
+}
+
+function closeCopyMenu() {
+  const menu = $('#copy-menu');
+  if (menu.hidden) return;
+  menu.hidden = true;
+  if (menu.anchor) menu.anchor.setAttribute('aria-expanded', 'false');
+  menu.anchor = null;
+}
+
+async function copyText(text) {
+  let ok = false;
+  // navigator.clipboard only exists on https:// or localhost; a LAN http:// page needs the fallback.
+  if (navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* fall through */ }
+  }
+  if (!ok) {
+    const ta = el('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.append(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    ta.remove();
+  }
+  toast(ok ? `Copied ${text}` : `Couldn't copy — ${text}`);
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+}
+
+document.addEventListener('click', (e) => {
+  const menu = $('#copy-menu');
+  if (!menu.hidden && !menu.contains(e.target)) closeCopyMenu();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#copy-menu').hidden) { const a = $('#copy-menu').anchor; closeCopyMenu(); if (a) a.focus(); }
+});
+window.addEventListener('scroll', closeCopyMenu, { passive: true });
+window.addEventListener('resize', closeCopyMenu);
+
+/* ----------------------------------------------------------------- Tiles */
+
+function iconEl(i) {
+  const wrap = el('div', 'icon');
+  const letter = () => {
+    wrap.replaceChildren();
+    wrap.classList.add('letter');
+    wrap.textContent = ((i.name || '?').trim()[0] || '?').toUpperCase();
+    wrap.style.setProperty('--hue', hash(i.name) % 360);
+  };
+  const src = safeIconUrl(i.icon || '');
+  if (src) {
+    const img = new Image();
+    img.alt = '';
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.onerror = letter;
+    img.src = resolveHost(src);
+    wrap.append(img);
+  } else {
+    letter();
+  }
+  return wrap;
+}
+
+function tile(i) {
+  const href = safeHref(resolveHost(i.url || ''));
+  const a = el('a', 'tile');
+  a.dataset.state = i.state || '';
+  if (i.hidden) a.classList.add('is-hidden');
+  if (!href) a.classList.add('no-url');
+
+  if (state.edit) {
+    a.href = '#';
+    a.addEventListener('click', (e) => { e.preventDefault(); openEditor(i); });
+  } else if (href) {
+    a.href = href;
+    if (state.data.newTab) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+  } else {
+    a.setAttribute('aria-disabled', 'true');
+    a.title = 'No web UI detected — use Edit to add a URL';
+  }
+
+  a.append(iconEl(i));
+  const text = el('div', 'text');
+  text.append(el('span', 'name', i.name));
+  const subText = i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
+  const sub = el('span', 'sub', subText);
+  if (i.remoteStatus) {
+    const r = i.remoteStatus;
+    const rd = el('span', 'rdot');
+    rd.dataset.s = r.s;
+    rd.title = `Remote address: ${r.s === 'up' ? 'answering' : r.s === 'warn' ? 'answers 404 (is there a proxy host for it?)' : 'not answering'}${r.code ? ` (HTTP ${r.code}${r.ms ? `, ${r.ms} ms` : ''})` : r.error ? ` (${r.error})` : ''}`;
+    sub.prepend(rd);
+  }
+  text.append(sub);
+  if (i.update) {
+    const u = el('span', 'upd', '↑');
+    u.title = 'A newer image is available';
+    text.querySelector('.name').append(u);
+  }
+  if (i.health) a.dataset.health = i.health;
+  a.append(text);
+
+  if (i.kind === 'app') {
+    const dot = el('span', 'dot');
+    dot.title = i.status || i.state;
+    dot.setAttribute('aria-label', i.state);
+    a.append(dot);
+  }
+  return a;
+}
+
+function visibilityButton(i) {
+  const btn = el('button', 'tile-action', i.hidden ? 'Show' : 'Remove');
+  btn.type = 'button';
+  btn.title = i.hidden ? `Put ${i.name} back on the homepage` : `Remove ${i.name} from the homepage (it's remembered)`;
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      await api('PUT', `api/apps/${encodeURIComponent(i.id)}/hidden`, { hidden: !i.hidden });
+      await load();
+    } catch (err) {
+      showBanner(err.message);
+      btn.disabled = false;
+    }
+  });
+  return btn;
+}
+
+async function forget(mi) {
+  if (!confirm(`Forget saved settings for “${mi.name}”?`)) return;
+  try {
+    await api('DELETE', `api/apps/${encodeURIComponent(mi.id)}`);
+    await load();
+  } catch (err) {
+    showBanner(err.message);
+  }
+}
+
+function shortImage(image) {
+  if (!image || image.startsWith('sha256:')) return '';
+  return image.split('@')[0].split('/').pop();
+}
+
+function hostOf(u) {
+  try { return new URL(u).host; } catch { return ''; }
+}
+
+/* ----------------------------------------------------------------- Editor */
+
+function openEditor(i) {
+  if (i.builtin) {
+    alert('The built-in Unraid link can be turned off with SHOW_UNRAID_LINK=false.');
+    return;
+  }
+  state.editing = i;
+  const f = $('#editor-form');
+  const isNew = i.kind === 'link' && !i.id;
+  $('#editor-title').textContent = isNew ? 'Add link' : `Edit ${i.kind === 'app' ? i.auto.name : i.name}`;
+  $('#editor-sub').textContent = i.kind === 'app'
+    ? `Container ${i.id} · ${i.image}${i.urlSource ? ` · URL from ${i.urlSource}` : ''}`
+    : 'Custom link';
+
+  for (const k of ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary']) {
+    const input = f.elements[k];
+    if (i.kind === 'app') {
+      input.value = (i.custom && i.custom[k]) || '';
+      input.placeholder = (i.auto && i.auto[k]) || '';
+    } else {
+      input.value = i[k] || '';
+      input.placeholder = k === 'url' ? 'http://[HOST]:8080/' : k === 'remoteUrl' ? 'https://app.example.com/' : '';
+    }
+  }
+  f.elements.name.required = i.kind === 'link';
+  f.elements.url.required = i.kind === 'link';
+  f.elements.hidden.checked = !!i.hidden;
+  f.elements.pinned.checked = !!i.pinned;
+  $('#icon-note').textContent = '';
+
+  const reset = $('#editor-reset');
+  reset.hidden = isNew || (i.kind === 'app' && !Object.keys(i.custom || {}).length && !i.hidden);
+  reset.textContent = i.kind === 'app' ? 'Reset to detected' : 'Delete link';
+
+  $('#editor-error').hidden = true;
+  $('#editor').showModal();
+  f.elements.name.focus();
+}
+
+async function saveEditor(e) {
+  e.preventDefault();
+  const i = state.editing;
+  const f = $('#editor-form');
+  const body = {};
+  for (const k of ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary']) body[k] = f.elements[k].value.trim();
+  body.hidden = f.elements.hidden.checked;
+  body.pinned = f.elements.pinned.checked;
+  try {
+    if (i.kind === 'app') await api('PUT', `api/apps/${encodeURIComponent(i.id)}`, body);
+    else if (i.id) await api('PUT', `api/links/${encodeURIComponent(i.id)}`, body);
+    else await api('POST', 'api/links', body);
+    $('#editor').close();
+    await load();
+  } catch (err) {
+    const p = $('#editor-error');
+    p.textContent = err.message;
+    p.hidden = false;
+  }
+}
+
+async function resetEditor() {
+  const i = state.editing;
+  if (i.kind === 'link' && !confirm(`Delete the link “${i.name}”?`)) return;
+  if (i.kind === 'app' && !confirm(`Reset “${i.name}” to its detected name, link and icon, and show it on the homepage?`)) return;
+  try {
+    if (i.kind === 'app') await api('DELETE', `api/apps/${encodeURIComponent(i.id)}`);
+    else await api('DELETE', `api/links/${encodeURIComponent(i.id)}`);
+    $('#editor').close();
+    await load();
+  } catch (err) {
+    const p = $('#editor-error');
+    p.textContent = err.message;
+    p.hidden = false;
+  }
+}
+
+/* ----------------------------------------------------------------- Wiring */
+
+$('#search').addEventListener('input', (e) => { state.query = e.target.value; render(); });
+$('#search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const first = $('#groups a.tile:not(.no-url)');
+    if (first && !state.edit) first.click();
+  } else if (e.key === 'Escape') {
+    e.target.value = ''; state.query = ''; render(); e.target.blur();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === '/' && document.activeElement.tagName !== 'INPUT' && !$('#editor').open) {
+    e.preventDefault();
+    $('#search').focus();
+  }
+});
+
+$('#edit-toggle').addEventListener('click', () => {
+  closeCopyMenu();
+  state.edit = !state.edit;
+  $('#edit-toggle').textContent = state.edit ? 'Done' : 'Edit';
+  $('#edit-toggle').setAttribute('aria-pressed', String(state.edit));
+  render();
+  if (!state.edit) load(true); // catch up on anything that changed while editing
+});
+$('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
+$('#page-layout').addEventListener('change', (e) => act(async () => {
+  const v = e.target.value;
+  if (v === 'free') await seedFreePositions(); // start from where the groups are now
+  await api('PUT', 'api/settings', { pageLayout: v });
+}));
+
+const titleInput = $('#title-input');
+titleInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') titleInput.blur();
+  else if (e.key === 'Escape') { titleInput.value = state.data.title; titleInput.blur(); }
+});
+titleInput.addEventListener('change', () => {
+  const title = titleInput.value.trim();
+  if (title === state.data.title) return;
+  act(() => api('PUT', 'api/settings', { title })); // blank = back to the TITLE variable
+});
+$('#editor-form').addEventListener('submit', saveEditor);
+$('#icon-upload').addEventListener('click', () => $('#icon-file').click());
+$('#icon-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const note = $('#icon-note');
+  note.textContent = 'Uploading…';
+  try {
+    const r = await fetch('api/icons', { method: 'POST', headers: { 'Content-Type': file.type }, body: file });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'Upload failed');
+    $('#editor-form').elements.icon.value = j.url;
+    note.textContent = 'Uploaded. Save to use it.';
+  } catch (err) { note.textContent = err.message; }
+});
+$('#editor-cancel').addEventListener('click', () => $('#editor').close());
+$('#editor-reset').addEventListener('click', resetEditor);
+
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
+// Don't refresh under the user while they're typing in an edit field or dragging a tile.
+const busy = () => $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
+  (document.activeElement && document.activeElement.matches('#title-input, #page-layout, #groups input, #groups select'));
+// No automatic refreshing while editing; the page only changes when you do something.
+setInterval(() => { if (!document.hidden && !state.edit && !busy()) load(true); }, POLL_MS);
+initThemeUI();
+load();
+
+/* --------------------------------------------------- Free-form group placement */
+
+const GROUP_DRAG = 'application/x-unraid-home-group';
+const SNAP = 8;
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+
+const applyPos = (s, p) => { s.style.left = `${p.x}%`; s.style.top = `${p.y}px`; s.style.width = `${p.w}%`; };
+
+// Called when switching to free-form: remember each group's current spot so nothing jumps.
+async function seedFreePositions() {
+  const main = $('#groups');
+  const cs = getComputedStyle(main), mr = main.getBoundingClientRect();
+  const left = mr.left + parseFloat(cs.paddingLeft), top = mr.top + parseFloat(cs.paddingTop);
+  const width = mr.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const have = state.data.positions || {};
+  const positions = {};
+  main.querySelectorAll(':scope > section.group:not(.missing)').forEach((s) => {
+    if (have[s.dataset.group]) return;
+    const r = s.getBoundingClientRect();
+    positions[s.dataset.group] = { x: (r.left - left) / width * 100, y: r.top - top, w: r.width / width * 100 };
+  });
+  if (Object.keys(positions).length) await api('PUT', 'api/groups/positions', { positions });
+}
+
+function layoutFree(host) {
+  const pos = state.data.positions || {};
+  const secs = [...host.children];
+  for (const s of secs) if (pos[s.dataset.group]) applyPos(s, pos[s.dataset.group]);
+  // Groups with no saved spot (new ones) go in rows below everything else.
+  const fresh = secs.filter((s) => !pos[s.dataset.group]);
+  if (fresh.length) {
+    let y = secs.filter((s) => pos[s.dataset.group]).reduce((m, s) => Math.max(m, s.offsetTop + s.offsetHeight), 0);
+    if (y) y += 16;
+    let col = 0, rowH = 0;
+    for (const s of fresh) {
+      applyPos(s, { x: col * 33.3, y, w: 32 });
+      rowH = Math.max(rowH, s.offsetHeight);
+      if (++col === 3) { col = 0; y += rowH + 16; rowH = 0; }
+    }
+  }
+  fitCanvas(host);
+  if (state.ro) state.ro.disconnect();
+  state.ro = new ResizeObserver(() => fitCanvas(host));
+  secs.forEach((s) => state.ro.observe(s));
+  state.ro.observe(host);
+}
+
+function fitCanvas(host) {
+  let bottom = 0;
+  for (const s of host.children) bottom = Math.max(bottom, s.offsetTop + s.offsetHeight);
+  host.style.height = `${bottom + 24}px`;
+}
+
+// Pointer drag of a group's grip (move) or corner handle (width), saved on release.
+function freeDrag(handle, section, kind) {
+  handle.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const host = section.parentElement;
+    const W = host.getBoundingClientRect().width;
+    const x0 = section.offsetLeft, y0 = section.offsetTop, w0 = section.offsetWidth;
+    const sx = e.clientX, sy = e.clientY;
+    state.dragging = true;
+    section.classList.add('moving');
+    const move = (ev) => {
+      if (kind === 'move') {
+        const x = clamp(x0 + ev.clientX - sx, 0, W - section.offsetWidth);
+        section.style.left = `${(x / W * 100).toFixed(1)}%`;
+        section.style.top = `${Math.max(0, Math.round((y0 + ev.clientY - sy) / SNAP) * SNAP)}px`;
+      } else {
+        const w = clamp(w0 + ev.clientX - sx, Math.max(160, W * 0.1), W - x0);
+        section.style.width = `${(w / W * 100).toFixed(1)}%`;
+      }
+      fitCanvas(host);
+    };
+    const end = (ev) => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      state.dragging = false;
+      section.classList.remove('moving');
+      if (ev.type === 'pointercancel') { load(); return; }
+      const p = { x: section.offsetLeft / W * 100, y: section.offsetTop, w: section.offsetWidth / W * 100 };
+      act(() => api('PUT', 'api/groups/positions', { positions: { [section.dataset.group]: p } }));
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  });
+}
+
+// Stacked / side-by-side: drag a group by its grip onto another group to reorder.
+function orderDrag(grip, section, g, order) {
+  grip.addEventListener('mousedown', () => { section.draggable = true; });
+  grip.addEventListener('mouseup', () => { section.draggable = false; });
+  section.addEventListener('dragstart', (e) => {
+    if (e.target !== section) return;
+    state.dragging = true;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(GROUP_DRAG, g);
+    e.dataTransfer.setData('text/plain', g);
+    requestAnimationFrame(() => section.classList.add('dragging'));
+  });
+  section.addEventListener('dragend', (e) => {
+    if (e.target !== section) return;
+    section.draggable = false;
+    state.dragging = false;
+    section.classList.remove('dragging');
+    document.querySelectorAll('.drop-before, .drop-after').forEach((x) => x.classList.remove('drop-before', 'drop-after'));
+  });
+  const ours = (e) => e.dataTransfer && [...e.dataTransfer.types].includes(GROUP_DRAG);
+  section.addEventListener('dragover', (e) => {
+    if (!ours(e) || section.classList.contains('dragging')) return;
+    e.preventDefault();
+    const r = section.getBoundingClientRect();
+    const before = e.clientY < r.top + r.height / 2;
+    section.classList.toggle('drop-before', before);
+    section.classList.toggle('drop-after', !before);
+  });
+  section.addEventListener('dragleave', (e) => {
+    if (!section.contains(e.relatedTarget)) section.classList.remove('drop-before', 'drop-after');
+  });
+  section.addEventListener('drop', (e) => {
+    if (!ours(e)) return;
+    e.preventDefault();
+    const before = section.classList.contains('drop-before');
+    section.classList.remove('drop-before', 'drop-after');
+    const from = e.dataTransfer.getData(GROUP_DRAG);
+    if (!from || from === g) return;
+    const next = order.filter((x) => x !== from);
+    next.splice(next.indexOf(g) + (before ? 0 : 1), 0, from);
+    act(() => api('PUT', 'api/groups', { order: next }));
+  });
+}
+
+/* ---------------------------------------------------------- Login / password */
+
+$('#logout').addEventListener('click', async () => {
+  try { await api('POST', 'api/logout', {}); } catch { /* going to the login page anyway */ }
+  location.href = 'login';
+});
+
+const pwDialog = $('#pw-dialog');
+$('#change-pw').addEventListener('click', () => {
+  $('#pw-form').reset();
+  $('#pw-error').hidden = true;
+  pwDialog.showModal();
+  $('#pw-form').elements.current.focus();
+});
+$('#pw-cancel').addEventListener('click', () => pwDialog.close());
+$('#pw-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target.elements;
+  const err = (m) => { const p = $('#pw-error'); p.textContent = m; p.hidden = false; };
+  if (f.next.value !== f.again.value) return err('The new passwords don’t match');
+  try {
+    await api('POST', 'api/password', { current: f.current.value, next: f.next.value });
+    pwDialog.close();
+    toast('Password changed. Other devices were signed out.');
+  } catch (ex) { err(ex.message); }
+});
+
+/* ---------------------------------------------------------- Hover summary */
+
+const tipEl = $('#tip');
+let tipTimer = 0;
+
+function hideTip() {
+  clearTimeout(tipTimer);
+  tipEl.hidden = true;
+}
+
+function showTip(li, i) {
+  if (state.edit || state.dragging || !$('#copy-menu').hidden) return;
+  const summary = i.summary || (i.kind === 'link' ? i.description : '');
+  const meta = [];
+  if (i.kind === 'app' && i.image) meta.push(i.image);
+  if (i.kind === 'app' && i.status) meta.push(i.status);
+  if (i.categories && i.categories.length) meta.push(i.categories.join(' · '));
+  if (!summary && !meta.length) return;
+  tipEl.replaceChildren(el('strong', 'tip-name', i.name));
+  if (summary) tipEl.append(el('p', 'tip-text', summary));
+  for (const m of meta) tipEl.append(el('div', 'tip-meta', m));
+  tipEl.style.visibility = 'hidden';
+  tipEl.hidden = false;
+  const r = li.getBoundingClientRect();
+  const w = tipEl.offsetWidth, h = tipEl.offsetHeight;
+  const below = innerHeight - r.bottom >= h + 16 || r.top < h + 16;
+  tipEl.style.left = `${clamp(r.left, 8, Math.max(8, innerWidth - w - 8))}px`;
+  tipEl.style.top = `${below ? r.bottom + 8 : r.top - h - 8}px`;
+  tipEl.style.visibility = '';
+}
+
+function attachTip(li, i) {
+  li.addEventListener('mouseenter', () => { clearTimeout(tipTimer); tipTimer = setTimeout(() => showTip(li, i), 350); });
+  li.addEventListener('mouseleave', hideTip);
+  li.addEventListener('focusin', () => showTip(li, i));
+  li.addEventListener('focusout', hideTip);
+  li.addEventListener('mousedown', hideTip);
+}
+window.addEventListener('scroll', hideTip, true);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideTip(); });
+
+
+/* ---------------------------------------------------------------- Server stats strip */
+
+const fmtBytes = (n) => {
+  const u = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+  let i = 0, v = n;
+  while (v >= 1000 && i < u.length - 1) { v /= 1000; i++; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${u[i]}`;
+};
+const fmtUp = (s) => { const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; };
+
+function statChip(label, value, pct, title) {
+  const c = el('span', 'stat');
+  if (pct != null) { c.style.setProperty('--p', `${Math.max(0, Math.min(100, pct))}%`); c.classList.add('bar'); if (pct >= 90) c.classList.add('hot'); else if (pct >= 75) c.classList.add('warm'); }
+  c.append(el('b', null, label), document.createTextNode(` ${value}`));
+  if (title) c.title = title;
+  return c;
+}
+
+function renderStats(d) {
+  const box = $('#stats');
+  const s = d.stats;
+  if (!s || state.query.trim()) { box.hidden = true; box.replaceChildren(); return; }
+  const chips = [];
+  if (s.cpu != null) chips.push(statChip('CPU', `${s.cpu}%`, s.cpu, `${s.cores} cores · load ${s.load.join(' / ')}`));
+  chips.push(statChip('RAM', `${s.mem.usedPct}%`, s.mem.usedPct, `${fmtBytes(s.mem.usedBytes)} of ${fmtBytes(s.mem.totalBytes)}`));
+  if (s.tempC != null) chips.push(statChip('Temp', `${s.tempC}°C`, null, 'Hottest CPU sensor'));
+  for (const dk of s.disks || []) chips.push(statChip(dk.label, `${dk.usedPct}%`, dk.usedPct, `${fmtBytes(dk.usedBytes)} used of ${fmtBytes(dk.totalBytes)}`));
+  if (s.containers) chips.push(statChip('Containers', `${s.containers.running}/${s.containers.total}`, null, 'Running / total'));
+  chips.push(statChip('Up', fmtUp(s.uptimeSec), null, 'Server uptime'));
+  box.replaceChildren(...chips);
+  box.hidden = false;
+}
+
+
+/* ----------------------------------------------------------------- Pages manager + backup (Edit mode) */
+
+function pagesBox(d) {
+  const box = el('section', 'remote-box');
+  box.append(el('h3', 'npm-title', 'Pages'));
+  const pages = d.pages || [];
+  box.append(el('p', 'hint', pages.length > 1
+    ? 'Tabs across the top. Use the page menu in each group\'s header to choose where it appears. Pinned tiles (★) show on every page.'
+    : 'Optional. Add a second page to split the homepage into tabs (for example Media, Admin, Network).'));
+  const list = el('div', 'sec-btns');
+  for (const p of pages) {
+    const row = el('span', 'sec-chip', p);
+    const ren = el('button', 'tile-action-inline', '✎'); ren.type = 'button'; ren.title = `Rename “${p}”`;
+    ren.addEventListener('click', () => { const to = prompt('Page name', p); if (to && to.trim() && to.trim() !== p) act(() => api('POST', 'api/pages/rename', { from: p, to: to.trim() })); });
+    const del = el('button', 'tile-action-inline', '✕'); del.type = 'button'; del.title = `Delete “${p}” (its groups move to the first page)`;
+    del.addEventListener('click', () => { if (confirm(`Delete the page “${p}”? Its groups move to another page.`)) act(() => api('POST', 'api/pages/delete', { name: p })); });
+    row.append(' ', ren, del);
+    list.append(row);
+  }
+  box.append(list);
+  const form = el('form', 'new-group');
+  const input = el('input'); input.placeholder = 'New page name'; input.maxLength = 30; input.setAttribute('aria-label', 'New page name');
+  const add = el('button', 'btn', 'Add page'); add.type = 'submit';
+  form.append(input, add);
+  form.addEventListener('submit', (e) => { e.preventDefault(); const name = input.value.trim(); if (name) act(() => api('POST', 'api/pages', { name })); });
+  box.append(form);
+  return box;
+}
+
+function backupBox(d) {
+  const box = el('section', 'remote-box');
+  box.append(el('h3', 'npm-title', 'Backup'));
+  box.append(el('p', 'hint', 'Save your tiles, groups, pages, themes and settings to a file, or restore them from one (the current settings are kept as settings.json.bak first). Uploaded background and icon images and your password are not in the file; back up the whole /config folder (Unraid\'s appdata backup does this) to keep those.'));
+  const bar = el('div', 'sec-btns');
+  const ex = el('a', 'btn', 'Export settings'); ex.href = 'api/export'; ex.setAttribute('download', 'server-home-settings.json');
+  const im = el('button', 'btn', 'Import settings…'); im.type = 'button';
+  const file = el('input'); file.type = 'file'; file.accept = 'application/json,.json'; file.hidden = true;
+  im.addEventListener('click', () => file.click());
+  file.addEventListener('change', async () => {
+    const f = file.files[0]; file.value = '';
+    if (!f) return;
+    if (!confirm(`Replace all current settings with “${f.name}”? The current ones are kept as settings.json.bak.`)) return;
+    try {
+      const r = await fetch('api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: await f.text() });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Import failed');
+      toast(`Imported ${j.apps} apps, ${j.links} links, ${j.groups} groups`);
+      await load();
+    } catch (err) { showBanner(err.message); }
+  });
+  bar.append(ex, im, file);
+  box.append(bar);
+  return box;
+}
+
+/* ----------------------------------------------------------------- Installable app (PWA) */
+
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('sw.js', { scope: './' }).catch(() => { /* optional */ });
+}

@@ -1,0 +1,385 @@
+# Server Home (unraid-home)
+
+A lightweight, self-populating homepage for an [Unraid](https://unraid.net) server. It reads the Docker API, finds every container, and shows each one as a tile with the right link, icon and running status, then adds everything you'd want around that: groups, pages, themes, a login with optional authenticator sign-in, alerts, uptime and update indicators, and optional automation for Nginx Proxy Manager and Cloudflare so your apps are reachable from the internet with almost no manual work.
+
+It is one small Node.js process (no database, no npm dependencies) that stores everything in one folder, `/config`.
+
+**Contents:** [What it does](#what-it-does) · [Requirements](#requirements) · [Install](#install-on-unraid) · [First start](#first-start) · [Using the homepage](#using-the-homepage) · [Features in detail](#features-in-detail) · [Cloudflare and internet access](#cloudflare-and-internet-access) · [Security](#security) · [All settings](#all-settings) · [Updating](#updating-and-versions) · [Troubleshooting](#troubleshooting) · [Developing](#developing-on-a-pc)
+
+## What it does
+
+**Homepage**
+- Auto-discovers Docker containers and keeps tiles up to date as containers come and go. Link, icon, name and group come from your Unraid templates and optional container labels.
+- Edit mode (from your home network) to rename, regroup, hide, pin, re-icon (or upload an icon), add custom links, add pages (tabs), and arrange groups as a grid, list, row, compact, columns or free-form.
+- Hover summaries, one-click copy of an app's address, search, ten built-in themes with light/dark and a full custom theme editor (colours, glass effect, background image, custom CSS), export/import of themes and of all settings.
+- Installable as an app on a phone or desktop (when served over https).
+
+**Monitoring**
+- Status dot per tile showing whether the app's public (Remote) address actually answers, unhealthy-container marks, and an **Update available** badge from Unraid's own update check.
+- Stats strip: CPU, memory, load, temperature, uptime, array/cache usage.
+- Alerts to **ntfy, Gotify, Discord, a generic webhook or email** for events you choose: lockouts, sign-ins from a new country, password or two-factor changes, apps going down/up, containers stopping, updates, and more.
+- Activity log of sign-ins, failures, lockouts and changes.
+
+**Security**
+- Login with a salted scrypt password hash, lockout and throttling, optional authenticator-app sign-in with recovery codes, country allow/block lists, trusted LAN ranges, host allow-list, strict response headers, cross-site request protection.
+- A separate, much smaller **remote view** for visitors coming through the internet: only apps you gave a Remote URL, no LAN addresses, no editing.
+
+**Automation (optional)**
+- **Remote URLs** generated from one main domain (`https://<container>.example.com`).
+- **Nginx Proxy Manager sync**: creates the proxy host for every app (preview first, create-only).
+- **Cloudflare helper**: adds the wildcard DNS record, the tunnel rule and an optional Cloudflare Access login (preview first, add-only).
+
+It only ever reads the Docker API (`GET /containers/json`). It cannot start, stop, restart or change containers.
+
+## Requirements
+
+- **Unraid** with Docker enabled (any recent 6.x or 7.x). It also runs on any Docker host, but update badges and the Unraid-template features assume Unraid.
+- **Access to the Docker socket** (`/var/run/docker.sock`, mounted read-only) or a socket proxy via `DOCKER_HOST`.
+- A **GitHub account** if you build the image with the included workflow (recommended), or any machine with Docker to build it by hand.
+- For internet access (all optional): a **domain on Cloudflare**, a **Cloudflare Tunnel** (cloudflared) and, if you want automatic proxy hosts, **Nginx Proxy Manager**.
+- A browser from the last few years. Installing as an app and the service worker need https (your tunnel domain provides it).
+
+## Install on Unraid
+
+### 1. Get an image
+
+**Option A: GitHub (recommended).** Push this folder to a GitHub repository. The workflow in `.github/workflows/build.yml` runs the tests and builds `ghcr.io/<your-username>/unraid-home:latest` on every push to `main` (it also publishes `:<commit>` tags, and `:1.0.0` / `:1.0` when you push a tag like `v1.0.0`). In the repository's *Packages* settings make the package **public** (or log Unraid into ghcr.io). Updates then work from the Docker tab like any other app.
+
+**Option B: build on the server.** Copy the folder to e.g. `/mnt/user/appdata/unraid-home-src`, then in the Unraid terminal:
+
+```
+docker build -t unraid-home:latest /mnt/user/appdata/unraid-home-src
+```
+
+Use `unraid-home:latest` as the Repository below. Unraid shows the update status as "not available" because there is no registry to check.
+
+### 2. Add the container
+
+1. Edit `unraid/my-unraid-home.xml` and set `<Repository>` (and `<TemplateURL>` if you host the template yourself) to your image.
+2. Copy it to the flash drive: `/boot/config/plugins/dockerMan/templates-user/my-unraid-home.xml`
+3. **Docker → Add Container**, choose **my-unraid-home** from the Template dropdown, check the port (default **8484**) and the folder mappings, fill in any optional settings (everything is optional), and **Apply**.
+
+Without the template:
+
+```
+docker run -d --name unraid-home --restart unless-stopped \
+  -p 8484:8080 \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  -v /mnt/user/appdata/unraid-home:/config \
+  -v /boot/config/plugins/dockerMan/templates-user:/templates:ro \
+  -v /var/lib/docker/unraid-update-status.json:/unraid-update-status.json:ro \
+  -v /mnt/user:/mnt/user:ro -v /mnt/cache:/mnt/cache:ro \
+  unraid-home:latest
+```
+
+Open `http://<server-ip>:8484`.
+
+### Folder mappings
+
+| Container path | Mode | Needed? | Purpose |
+|---|---|---|---|
+| `/var/run/docker.sock` | read-only | **yes** | Discover containers |
+| `/config` (e.g. `/mnt/user/appdata/unraid-home`) | read-write | **yes** | All settings, password hash, 2FA, themes, uploaded images, activity log |
+| `/templates` (`/boot/config/plugins/dockerMan/templates-user`) | read-only | no | Hover summaries from each app's Unraid template Overview text |
+| `/unraid-update-status.json` (`/var/lib/docker/unraid-update-status.json`) | read-only | no | "Update available" badges |
+| `/mnt/user`, `/mnt/cache` | read-only | no | Array and cache usage in the stats strip |
+
+## First start
+
+1. **Get the password.** If you didn't set `PASSWORD`, one is generated and printed **once** in the container log (Docker tab → unraid-home → Logs). Write it down.
+2. Open the page and sign in. Your containers are already there.
+3. Click **Edit** (from your home network) to tidy up: rename, regroup, hide, pin, set the page title.
+4. Optional next steps, each in Edit mode or the container settings: [alerts](#alerts), [authenticator sign-in](#activity-log-and-two-factor), [uptime/update indicators](#status-updates-and-stats), [internet access](#cloudflare-and-internet-access).
+
+## Using the homepage
+
+### How discovery works
+
+For each container it picks, in order:
+
+| | Where it comes from |
+|---|---|
+| **Link** | `homepage.url` label → the **WebUI** field from the container's Unraid template (`net.unraid.docker.webui`) → a guess from the first published web-looking port |
+| **Icon** | `homepage.icon` label → the **Icon URL** from the Unraid template → [dashboard-icons](https://github.com/homarr-labs/dashboard-icons) matched by image name → a coloured letter |
+| **Name / group** | `homepage.name` / `homepage.group` labels, else container name / "Apps" |
+
+Unraid's `[IP]` and `[PORT:xxxx]` placeholders are resolved the same way the Docker tab does it: published ports are mapped to the host port, and containers on `br0` (their own LAN IP) link to that IP directly.
+
+The page re-scans every 15 seconds, so new containers appear on their own (automatic refreshing pauses while you're in Edit mode, so the page never moves under you). Stopped containers are shown dimmed.
+
+### Copying links
+
+Each tile with a link has a small copy button that copies the app's root address — any path in the link (like `/web/index.html` or `/system/status`) is left off. It offers **Copy with port** (`http://192.168.1.10:8989`), **Copy without port** (`http://192.168.1.10`) and **Copy without http://** (`192.168.1.10:8989`); links with no port get just the URL and the no-`http://` version. It works on plain `http://` LAN addresses too.
+
+### Hover summaries
+
+Hover over a tile (or tab to it) for a small popup with a short description of what the app is, plus its image, how long it has been up, and its category. The summary comes from, in order:
+
+1. the container label `homepage.summary`,
+2. the **Overview** text from the app's Unraid template, if you map the templates folder (the template adds a read-only path `/boot/config/plugins/dockerMan/templates-user` → `/templates`; only the name, repository, overview and category are read, never ports, paths or variables),
+3. the image's own description label (`org.opencontainers.image.description`, which many images set),
+4. a built-in list of about 90 popular apps (Plex, Sonarr, Pi-hole, Home Assistant, Grafana...).
+
+Overrides: in Edit mode a tile has a **Summary** box (the auto-detected text shows as its placeholder). Custom links use the same box, and the popup also appears for them. Over the internet the popup shows the summary only. It isn't shown in Edit mode, and on touch screens it appears when a tile gets keyboard focus rather than on hover.
+
+### Customising tiles
+
+Click **Edit** on the page. Each container tile gets a **Remove** button (or **Show** to bring a removed one back), and clicking a tile lets you rename it, change its link or icon, or move it to another group. Blank fields fall back to the detected value, so a container whose template changes later still updates. **+ Add link** adds tiles for things that aren't containers (router, VMs, other servers).
+
+Also in Edit mode:
+
+- **Title** — the page title becomes a text box. Clearing it falls back to the `TITLE` variable.
+- **Groups** — add a group with the box at the bottom, rename one by clicking its name, reorder with ↑ / ↓, and delete with ✕ (anything in it moves to "Apps"). Renaming a group onto an existing name merges the two.
+- **Group layouts** — each group has a layout menu: **Grid** (tiles wrap across the width, the default), **List ↕** (one per line, vertical), **Row ↔** (a single horizontal line that scrolls sideways) and **Compact** (small tiles, name only). Mix them however you like.
+- **Page layout** — the **Groups** menu in the top bar switches between **stacked** (groups one under another), **side by side** (groups flow into columns, as many as fit your screen) and **free-form**. In free-form, drag a group by its ⠿ handle to put it anywhere on the page (it snaps to a small grid) and drag the corner to change its width; groups can overlap if you want them to. Switching to free-form starts from where the groups are now, and new groups appear in a row at the bottom. Positions are saved as percentages of the page width, so they scale with the window; on a phone, free-form falls back to one column in your group order.
+- **Group order** — in stacked and side-by-side, drag a group's ⠿ handle onto another group to reorder (or use ↑ / ↓, which also work on a phone).
+- **Moving tiles** — drag a tile onto another group, or (e.g. on a phone) open the tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
+
+### Themes and dark mode
+
+- **☀ / ☾ button** (top bar) flips between light and dark instantly. The choice is remembered per browser, so your phone and your desktop can differ. In the **Theme** panel, **Auto** follows the device setting, and *Use this as the default for new visitors* sets what browsers you haven't chosen for yet will see.
+- **Theme** button opens the panel. Pick one of the ten built-in themes (Default, Midnight, Nord, Dracula, Solarized, Forest, Rosé, Glass, High contrast, Terminal) — each has both a light and a dark version — or click **Customize…** to make your own. Changes preview live; **Save** keeps them, **Discard** puts things back.
+- A custom theme controls: page, tile, text, muted, border and accent colours (separately for light and dark — flip the ☀/☾ button to edit the other one), an optional page gradient, title and group-heading colours, corner radius, border width, shadow, spacing, font, title size, tile transparency + blur ("glass"), a **background image** (upload one, or paste an address) with fit, fade and blur, and a free-form **Custom CSS** box.
+- **Export** downloads the current theme as a `.theme.json` file; **Import** loads one into the editor.
+- Uploaded backgrounds are stored in `/config/backgrounds/` (PNG, JPEG, WebP or GIF up to 8 MB). Deleting a theme doesn't delete its image file.
+- Themes live in `settings.json` (`"themes"`, `"theme"`, `"mode"`), so they survive updates like everything else. Custom CSS can load images from other sites, so only paste CSS you trust; with `READ_ONLY=true` the Theme panel is hidden (the dark-mode button still works).
+
+### The config file
+
+Every container is recorded in `/config/settings.json` (Unraid: `/mnt/user/appdata/unraid-home/settings.json`) the first time it's seen, keyed by container name:
+
+```json
+{
+  "version": 2,
+  "apps": {
+    "grafana": {
+      "hidden": true,
+      "custom": {},
+      "detected": { "name": "grafana", "image": "grafana/grafana:11.2.0", "url": "http://[HOST]:3001/", "icon": "...", "group": "Monitoring" },
+      "firstSeen": "2026-10-17T18:20:00.000Z"
+    },
+    "plex": {
+      "hidden": false,
+      "custom": { "name": "Plex Media Server", "group": "Media" },
+      "detected": { "...": "..." }
+    }
+  },
+  "links": []
+}
+```
+
+Theme settings are stored too (see above). Layout choices are stored alongside, e.g. `"layouts": { "Media": "list", "Bookmarks": "row" }` and `"pageLayout": "columns"` (or `"free"` with `"positions": { "Media": { "x": 5, "y": 40, "w": 30 } }` — left edge and width in % of the page, top in px); groups not listed use the grid.
+
+- `hidden` and `custom` are yours; `detected` is refreshed on every scan and is just for reference.
+- Entries survive container restarts, Unraid updates, reboots and re-creating this homepage container, as long as `/config` is mapped.
+- If you uninstall an app its entry is kept, so reinstalling it (same container name) brings back your settings. Edit mode lists these under **Remembered, not on this server** with a **Forget** button.
+- Stopped containers keep the link from when they were last running.
+- You can edit the file by hand; changes are picked up within a few seconds. If you break the JSON, the page shows a warning and nothing is overwritten until it's fixed.
+- New containers appear on the homepage automatically. A `homepage.hide=true` label sets the starting state for a new container; after that the file wins.
+
+You can also set Docker labels on a container (Unraid: *Edit container → Advanced view → Extra Parameters*), e.g.
+
+```
+--label homepage.group=Media --label homepage.name="Plex Media Server"
+--label homepage.hide=true
+```
+
+## Features in detail
+
+### Alerts
+Set one or more of `NOTIFY_NTFY_URL`, `NOTIFY_GOTIFY_URL` + `NOTIFY_GOTIFY_TOKEN`, `NOTIFY_DISCORD_WEBHOOK`, `NOTIFY_WEBHOOK_URL` (a JSON POST), or email (below) and a **Security** panel appears in Edit mode. Tick which events should alert you: lockouts, sign-ins from a new country, password / two-factor changes, recovery-code use, blocked edits, geo blocks, an app going down or coming back, a container stopping, an update being available, proxy hosts or Cloudflare records being created. There is a "Send test alert" button. Alerts are de-duplicated and capped (30 per hour) so a bot can't flood your phone. `NOTIFY_EVENTS` sets the starting selection.
+
+**Email**: set `NOTIFY_SMTP_HOST`, `NOTIFY_EMAIL_TO` (one or more addresses, comma-separated), and normally `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASSWORD` and `NOTIFY_EMAIL_FROM`. `NOTIFY_SMTP_PORT` defaults to 587 with STARTTLS; use 465 for implicit TLS, or `NOTIFY_SMTP_SECURITY=none` for a plain local relay on port 25. For Gmail use `smtp.gmail.com`, port 587, your address as the user and an [app password](https://myaccount.google.com/apppasswords) (needs 2-step verification on). `NOTIFY_SMTP_INSECURE_TLS=true` accepts a self-signed server certificate. The password is kept in the container's settings.
+
+### Activity log and two-factor
+Edit mode shows recent sign-ins, failures, lockouts and changes (stored in `/config/events.jsonl`, last 500). Under **Security** you can set up an **authenticator app** (scan the QR code, confirm with your password); you get 8 one-time recovery codes. Once it's set up, the login page accepts either the password **or** a code from the app (or a recovery code) on its own. A code alone is easier to guess than a password, so wrong codes count toward the lockout and an address that is locked out can't use a code at all. Because the password still works by itself, this is a convenience, not an extra barrier; the authenticator is there for convenience, e.g. signing in from a phone without typing the password. If you lose both the app and the codes, delete `/config/totp.json` and restart the container.
+
+### Status, updates and stats
+- A coloured dot on a tile shows whether its **Remote URL** answers over the internet (checked every `UPTIME_MINUTES`, default 5; a single miss is held back so blips don't alert). A red/amber mark shows an unhealthy container. Turn off with `UPTIME_CHECKS=false`.
+- **Update badges** use Unraid's own update check. Map `/var/lib/docker/unraid-update-status.json` to `/unraid-update-status.json` (read-only; the template has it). This file format is read from Unraid's current behaviour and may differ on your version; the Monitoring panel in Edit mode says whether it was understood.
+- The **stats strip** (CPU, memory, load, temperature, uptime, disks) reads `/proc` and `/sys`. For disks, map `/mnt/user` and `/mnt/cache` read-only (or set `STATS_DISKS="Array=/mnt/user,Cache=/mnt/cache"`). `SHOW_STATS=false` hides it.
+
+### Pages, pins, icons, backup, app install
+- **Pages**: Edit mode > Pages. Add a second page and tabs appear; each group has a page menu in its header. Search looks across every page.
+- **Pin** (the star in Edit mode) puts a tile in a Pinned row on every page.
+- **Upload an icon** in the tile editor (PNG, JPEG, WebP, GIF up to 512 KB; stored in `/config/icons`).
+- **Backup**: Export / Import settings in Edit mode (a `settings.json.bak` is made before an import). Passwords, 2FA and uploaded images live in `/config`; back that folder up (Unraid's appdata backup does).
+- **Install as an app**: over https (your tunnel domain) your browser offers "Install" / "Add to Home screen". Nothing is cached offline.
+
+## Cloudflare and internet access
+
+The recommended way to reach the page (and your apps) from outside is a **Cloudflare Tunnel**: nothing is opened on your router, Cloudflare terminates https, and you can add Cloudflare Access (a login in front of everything) and country rules.
+
+```
+Browser ──https──▶ Cloudflare ──tunnel──▶ cloudflared ──http──▶ Nginx Proxy Manager (port 8080) ──▶ each app
+                  (DNS, TLS, Access,                            (one proxy host per app)
+                   WAF, country rules)
+```
+
+Server Home itself can be one of the apps behind this, and it decides what an internet visitor may see: the **remote view** (only apps with a Remote URL, no editing).
+
+### What you set up, in order
+
+1. **A tunnel.** In Cloudflare Zero Trust → Networks → Tunnels, create a tunnel and run cloudflared on the server (the Unraid "cloudflared" template works). Note the **tunnel ID** and your **account ID**.
+2. **Main domain on this app.** Set `REMOTE_DOMAIN=example.com` (or type it in Edit mode → *Remote domain*). Every container with a web UI now gets `https://<container-name>.example.com` as its Remote URL. Give a tile its own Remote URL, or type `-` to keep it off the internet.
+3. **A route for every hostname.** The simplest is one wildcard: a tunnel public hostname `*.example.com` → `http://<server-ip>:8080` (Nginx Proxy Manager's HTTP port, with no TLS and no forced https in NPM, because Cloudflare already ends TLS), plus a wildcard DNS record `*.example.com` CNAME to `<tunnel-id>.cfargotunnel.com` (proxied). The **Cloudflare helper** below can create both.
+4. **A proxy host per app in NPM**, forwarding `sonarr.example.com` → `http://<server-ip>:8989` and so on. The **NPM sync** below creates them all.
+5. **Cloudflare Access (strongly recommended).** Put a login in front of `*.example.com` (Zero Trust → Access → Applications → self-hosted, policy "allow" for your email/SSO). The helper can create this too. Note that it also gates apps with their own mobile clients (Plex, Home Assistant app, etc.); give those a bypass policy or leave them off the wildcard.
+6. **Tell the app it's behind Cloudflare.** Defaults already do: `TRUST_PROXY=true` reads the real visitor address and country from Cloudflare's headers, and `REMOTE_READ_ONLY=true` means editing only works from your LAN.
+
+### Cloudflare helper (Edit mode → Cloudflare)
+
+Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID` and the Remote domain. **Preview** shows what is missing; **Add** creates it:
+
+| Step | What is added |
+|---|---|
+| Access (only if `CLOUDFLARE_ACCESS_EMAILS` is set) | A self-hosted Access app for `*.example.com` with an allow policy for those emails |
+| Tunnel rule | Ingress rule `*.example.com` → `CLOUDFLARE_SERVICE` (default `http://<server>:8080`), inserted before your catch-all; all other rules untouched |
+| DNS | Proxied CNAME `*.example.com` → `<tunnel-id>.cfargotunnel.com` |
+
+It applies Access first, then the tunnel rule, then DNS, so nothing is exposed before it is protected. It **only adds**: an existing record, rule or Access app is never edited or deleted, and a conflicting one is reported as "differs" and left alone.
+
+**API token** (Cloudflare → My Profile → API Tokens → Create Custom Token): *Zone → DNS → Edit*, *Zone → Zone → Read* (for your zone), *Account → Cloudflare Tunnel → Edit*, and *Account → Access: Apps and Policies → Edit* only if you use the Access step. Limit it to your account and zone. The token is kept only in the container settings, never in `settings.json`.
+
+Limits and honesty notes:
+- Tunnel rules can only be changed through the API for tunnels **managed from the Cloudflare dashboard**, not tunnels driven by a local config file.
+- It was written against Cloudflare's documented v4 API and tested against a mock of it, **not a live account**. Use Preview first and check the result in the Cloudflare dashboard.
+- Every change is logged in the activity log (and can alert you).
+
+### Nginx Proxy Manager sync (Edit mode → Nginx Proxy Manager)
+
+Set `NPM_URL` (the NPM **admin** address, e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). **Preview** lists each app's host name and target; **Create** adds the selected ones. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. `NPM_AUTO_SYNC=true` adds hosts for new apps on a timer. It never edits or deletes existing hosts. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
+
+### Country and host filtering
+
+`GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
+
+## Security
+
+The page has a login and a set of hardening measures that apply whether or not you expose it to the internet. The step-by-step internet setup is in [Cloudflare and internet access](#cloudflare-and-internet-access).
+
+### Login
+
+- **Password** — set the `PASSWORD` variable (12+ characters), or leave it blank: on first start a random password is generated and printed **once** in the container log (Unraid: Docker tab → unraid-home → Logs). It is stored in `/config/auth.json` as a salted **scrypt hash**, never as readable text or a reversible encryption (there's nothing to decrypt, so there's no key to steal). The file is mode 600. Lost it? Delete `auth.json`, restart, and a new one is generated. Set `PASSWORD` and it takes over (and can't be changed from the page).
+- **Change password** — in Edit mode, from your home network. Changing it signs every other device out.
+- **Sessions** — signed, HttpOnly, SameSite=Strict cookies (Secure when you're on https). They last `SESSION_HOURS` (default 24, extended while you use the page) and never longer than `MAX_SESSION_DAYS` (default 7). The signing key is generated into `/config/session.key`.
+- **Brute-force protection** — `LOGIN_MAX_ATTEMPTS` (5) wrong passwords within `LOGIN_WINDOW_MINUTES` (15) lock that address out for `LOGIN_LOCKOUT_MINUTES` (15); each repeat doubles the lockout, up to a day. The correct password still works while an address is locked out (and clears the lockout), but a locked-out address may only try once every 10 seconds, so guessing isn't any faster. Set `LOCKOUT_ALLOWS_PASSWORD=false` for a hard lockout that refuses even the right password until it ends. If many different addresses are guessing at once, logins are throttled for everyone to one attempt every couple of seconds. All requests are also rate limited per address (`RATE_LIMIT_PER_MIN`, 600). Failures and lockouts appear in the container log.
+- **`TRUSTED_NETS`** — optional list of LAN addresses/CIDRs (e.g. `192.168.1.0/24`) that skip the login. It never applies to traffic that arrived through a tunnel or reverse proxy, even though that traffic comes from a private address.
+- **`AUTH=off`** — turns the login off. Only do that if something else already protects the page.
+
+### Using it over the internet (summary)
+
+1. Point the tunnel at `http://unraid-home:8080` (or the server IP and your port). Leave `TRUST_PROXY` at its default so the real visitor address and country are read from Cloudflare's headers.
+2. **Put Cloudflare Access in front too** (Zero Trust → Access → Applications, allow only your email/SSO). The built-in login is a second layer, not a replacement.
+3. **Remote URLs** — Edit a tile and fill in **Remote URL** (e.g. `https://sonarr.example.com`). Over the internet the page shows **only tiles that have a Remote URL**, linking to that address; on your LAN everything works as before and uses the normal link. The remote view never receives your LAN addresses, container images, hidden tiles or settings. Containers can also set it with the label `homepage.remote-url`. Each remote hostname needs its own tunnel route, and should have its own Access policy.
+   **Automatic Remote URLs** — instead of filling each one in, set your main domain: the `REMOTE_DOMAIN` variable, or the **Remote domain** box at the bottom of Edit mode (the page's setting wins over the variable). Every container with a web UI then gets `https://<container-name>.<domain>` (e.g. `https://sonarr.example.com`) unless you give it its own Remote URL or a `homepage.remote-url` label. Type `-` in a tile's Remote URL box to keep that tile off the remote view. Containers with no web UI (databases and the like) and custom links are never auto-exposed. `REMOTE_URL_TEMPLATE` changes the pattern (default `https://{name}.{domain}`). You still need a tunnel route (and ideally an Access policy) for each hostname; a wildcard route such as `*.example.com` covers them all.
+4. **Remote edits are off** (`REMOTE_READ_ONLY=true`, the default): editing, theme changes and password changes only work from your home network. The dark-mode button still works everywhere.
+5. **Geo filtering** — `GEO_ALLOW=US,CA` lets only those countries in; or `GEO_BLOCK=CN,RU` refuses those. Country comes from Cloudflare's `CF-IPCountry` header (the app has no IP database of its own), which is only trusted when it arrives from a private address, so it can't be forged from the internet. Traffic from your LAN is never geo-filtered. Unknown country is `XX`, Tor is `T1`; with an allow-list, unknown is refused. Cloudflare's own WAF country rules do the same job before traffic reaches your server, so use whichever you prefer (or both).
+
+### Nginx Proxy Manager sync
+
+If you use [Nginx Proxy Manager](https://nginxproxymanager.com/) behind the tunnel, the app can create the proxy hosts for you instead of you adding each one by hand.
+
+1. In NPM, create a separate user (Users → Add User) with **Proxy Hosts: Manage** and everything else hidden, and **no two-factor login**. Don't reuse your admin account.
+2. On this container set `NPM_URL` (the NPM **admin** address, e.g. `http://192.168.5.105:7818`), `NPM_USER` and `NPM_PASSWORD`. `NPM_FORWARD_HOST` is the address NPM should forward to (your Unraid IP); if blank it uses the host in `NPM_URL`.
+3. Open the page from your home network, go to Edit mode and find the **Nginx Proxy Manager** panel at the bottom. **Preview** lists, for every app with a web UI and a Remote URL, the host name it will create (e.g. `sonarr.example.com`) and where it forwards (`http://192.168.5.105:8989`, the app's published port). Untick any you don't want, then **Create**.
+4. Each host is created like one you'd add by hand: Websockets on, Block Common Exploits on, and **no certificate and no forced HTTPS** (Cloudflare ends TLS; the tunnel reaches NPM over plain HTTP, so forcing HTTPS here would loop). Set `NPM_ACCESS_LIST_ID` to put an NPM access list on every new host.
+
+It only **lists and creates**. A host name that already exists in NPM is never edited or deleted (if it forwards somewhere different the preview marks it **differs** and leaves it alone). Only containers are synced; custom links aren't. The NPM login lives only in these environment variables, never in `settings.json`, and the panel only works from your LAN (not through the tunnel). Set `NPM_AUTO_SYNC=true` to also add hosts for new apps every `NPM_SYNC_MINUTES` (default 10), without any clicking.
+
+Remember each hostname still needs the tunnel route (a wildcard `*.example.com` route to NPM's HTTP port covers them all) and, ideally, a Cloudflare Access policy. `dev/mock-npm.js` is a fake NPM for trying this out without touching the real one.
+
+### What else is hardened
+
+- **Response headers** on everything: a strict Content-Security-Policy (scripts only from the app itself, no framing, no plugins), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, Cross-Origin-Opener/Resource-Policy, a locked-down Permissions-Policy, `X-Robots-Tag: noindex`, and HSTS when you're on https.
+- **Cross-site request protection**: changes must be `application/json`, come from the page's own origin, and the session cookie is SameSite=Strict. Requests that a browser marks as cross-site are refused.
+- **`ALLOWED_HOSTS`** (optional) — only answer to the host names you list; blocks DNS-rebinding tricks.
+- **Connection limits**: header size and timeouts are capped, request bodies and uploads are size-limited (uploads are checked by their real file signature), and only generated file names can be read from `/config/backgrounds`.
+- **Container**: the Unraid template adds `--security-opt=no-new-privileges`. If you want a read-only root filesystem too, add `--read-only --tmpfs /tmp` to Extra Parameters (the app only writes to `/config`).
+- **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). This app only ever calls `GET /containers/json`. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
+- **Don't** forward a router port straight to this app; use the tunnel. If you do, the app treats traffic from public addresses as remote (Remote URLs only, no edits), but you lose Cloudflare's protections.
+- Keep the image updated; the build runs on every push, and Unraid's Docker tab shows when an update is ready.
+
+## All settings
+
+Every option is a **container variable** (in the Unraid template: *Docker → unraid-home → Edit*). All are optional. Anything that can also be changed on the page is marked; the page's value wins over the variable.
+
+| Variable | Default | What it does |
+|---|---|---|
+| **General** | | |
+| `TITLE` | `Server Home` | Page heading (also editable in Edit mode) |
+| `HOST_IP` | *(blank)* | Address used in app links. Blank = the address you opened the page with (works for IP, hostname or Tailscale name) |
+| `SHOW_STOPPED` | `true` | Show stopped containers (dimmed) |
+| `ONLY_WITH_WEBUI` | `false` | Hide containers with no web UI instead of guessing a port |
+| `SHOW_UNRAID_LINK` | `true` | Tile for the Unraid dashboard |
+| `SHOW_SELF` | `false` | Show this container's own tile |
+| `OPEN_IN_NEW_TAB` | `true` | Open apps in a new tab |
+| `READ_ONLY` | `false` | Hide Edit and block all changes |
+| `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker address, or `tcp://socket-proxy:2375` |
+| `ICON_CDN` | dashboard-icons | Icon source; `{name}` = image name; blank disables |
+| `CACHE_SECONDS` | `5` | Minimum time between Docker scans |
+| `SHOW_STATS` / `STATS_DISKS` | `true` / auto | Stats strip; disks as `Array=/mnt/user,Cache=/mnt/cache` (folders must be mapped) |
+| `UPDATE_STATUS_FILE` | `/unraid-update-status.json` | Where Unraid's update-check file is mapped |
+| **Login and security** | | |
+| `PASSWORD` | *(generated)* | Login password, 12+ characters (then it can't be changed from the page) |
+| `AUTH` | `on` | `off` disables the login |
+| `REMOTE_READ_ONLY` | `true` | Editing only from the LAN, not through a tunnel/proxy |
+| `TRUSTED_NETS` | *(blank)* | LAN ranges that skip the login, e.g. `192.168.1.0/24` |
+| `GEO_ALLOW` / `GEO_BLOCK` | *(blank)* | Country codes, comma-separated (needs Cloudflare) |
+| `ALLOWED_HOSTS` | *(blank)* | Host names the page may be opened by |
+| `TRUST_PROXY` | `true` | Believe `CF-Connecting-IP` / `X-Forwarded-*` from private addresses |
+| `SESSION_HOURS` / `MAX_SESSION_DAYS` | `24` / `7` | Session lifetime |
+| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_MINUTES` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` / `15` | Brute-force limits |
+| `LOCKOUT_ALLOWS_PASSWORD` | `true` | `false` = a locked-out address can't sign in at all until it ends |
+| `RATE_LIMIT_PER_MIN` | `600` | Requests per address per minute |
+| **Remote access** | | |
+| `REMOTE_DOMAIN` | *(blank)* | Main domain; apps get a Remote URL from it (also editable in Edit mode) |
+| `REMOTE_URL_TEMPLATE` | `https://{name}.{domain}` | Pattern for those automatic Remote URLs |
+| `UPTIME_CHECKS` / `UPTIME_MINUTES` | `true` / `5` | Check Remote URLs and show status dots |
+| **Alerts** (events are chosen on the page) | | |
+| `NOTIFY_NTFY_URL` / `NOTIFY_NTFY_TOKEN` | *(blank)* | ntfy topic address (+ optional token) |
+| `NOTIFY_GOTIFY_URL` / `NOTIFY_GOTIFY_TOKEN` | *(blank)* | Gotify server and app token |
+| `NOTIFY_DISCORD_WEBHOOK` | *(blank)* | Discord webhook address |
+| `NOTIFY_WEBHOOK_URL` | *(blank)* | Any address that takes a JSON POST |
+| `NOTIFY_SMTP_HOST` / `NOTIFY_SMTP_PORT` / `NOTIFY_SMTP_SECURITY` | *(blank)* / `587` / auto | Email server, port, `starttls` / `tls` / `none` |
+| `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASSWORD` | *(blank)* | SMTP login |
+| `NOTIFY_SMTP_INSECURE_TLS` | `false` | Accept a self-signed mail server certificate |
+| `NOTIFY_EMAIL_FROM` / `NOTIFY_EMAIL_TO` | *(user)* / *(blank)* | Sender and recipients (comma-separated) |
+| `NOTIFY_EVENTS` | *(defaults)* | Starting selection of alert event ids |
+| **Nginx Proxy Manager** | | |
+| `NPM_URL` / `NPM_USER` / `NPM_PASSWORD` | *(blank)* | NPM admin address and a Proxy-Hosts-only user |
+| `NPM_FORWARD_HOST` | host of `NPM_URL` | Address NPM forwards to (your Unraid IP) |
+| `NPM_ACCESS_LIST_ID` | `0` | NPM access list for created hosts |
+| `NPM_AUTO_SYNC` / `NPM_SYNC_MINUTES` | `false` / `10` | Create hosts for new apps automatically |
+| `NPM_INSECURE_TLS` | `false` | Accept a self-signed certificate on an https `NPM_URL` |
+| **Cloudflare** | | |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_TUNNEL_ID` | *(blank)* | Enables the Cloudflare helper |
+| `CLOUDFLARE_ZONE_ID` | *(looked up)* | Zone, if the lookup by domain doesn't suit you |
+| `CLOUDFLARE_SERVICE` | `http://<server>:8080` | Where the tunnel rule sends traffic (NPM's HTTP port) |
+| `CLOUDFLARE_ACCESS_EMAILS` | *(blank)* | Emails allowed through the Access login (blank = skip Access) |
+
+What lives where: **container variables** hold secrets and connections (above). **`/config/settings.json`** holds everything you arrange on the page (tiles, groups, pages, themes, layouts, Remote domain, chosen alert events). **`/config`** also holds `auth.json` (password hash), `session.key`, `totp.json`, `events.jsonl`, `backgrounds/` and `icons/`. Back up `/config` (Unraid's appdata backup does this).
+
+## Updating and versions
+
+- **Image update:** push to GitHub, wait for the Actions run to turn green, then Docker tab → *Check for Updates* → *Update*. Your data is in `/config` and is untouched.
+- **Template changes do not reach existing containers.** Unraid keeps your saved copy of the template (`/boot/config/plugins/dockerMan/templates-user/`). New settings added by an update won't appear in the form; either add the variable by hand (*Add another Path, Port, Variable…*) or remove the saved template and add the container again from the GitHub template, then re-enter your values. Settings made on the page are never affected.
+- **Releases:** `git tag v1.0.0 && git push --tags` additionally publishes `:1.0.0` and `:1.0` images; pin to one of those if you don't want `latest`. Dependabot keeps the base image and workflow actions current.
+- `npm test` runs an end-to-end suite (no dependencies) against mock Docker, NPM, Cloudflare and mail servers; CI runs it before every image build.
+
+## Troubleshooting
+
+- **Page says login required / I lost the password:** delete `/config/auth.json` and restart; a new password is printed in the log. Set `PASSWORD` to choose your own.
+- **Lost the authenticator and recovery codes:** sign in with the password, or delete `/config/totp.json` and restart.
+- **Locked out:** wait for the lockout (15 min by default), or sign in with the correct password, which still works.
+- **Edit button missing:** you're reaching the page through a tunnel/proxy (edits are LAN-only) or `READ_ONLY=true`.
+- **A container isn't shown:** it may be hidden (Edit mode → *Show*), or `ONLY_WITH_WEBUI=true` and it has no web UI.
+- **Wrong link or port:** set the container's *WebUI* in its Unraid template, or edit the tile's link.
+- **No update badges:** the update-status file isn't mapped, or its format differs on your Unraid version; the Monitoring panel in Edit mode says which.
+- **Status dot red for an app that works:** the dot tests the *Remote URL* from this container; check the tunnel route, DNS and NPM host for that name.
+- **Page keeps jumping in Edit mode:** make sure you're on the latest image (automatic refresh is off while editing).
+- **Container log:** Docker tab → unraid-home → Logs shows failed logins, lockouts, NPM/Cloudflare changes and any settings warnings.
+
+## Developing on a PC
+
+Needs Node 18+. `npm test` runs the test suite. In one terminal `npm run mock` (fake Docker with sample Unraid containers), in another `npm run dev`, then open http://localhost:8080. On Windows, run these under WSL since the mock uses a unix socket.

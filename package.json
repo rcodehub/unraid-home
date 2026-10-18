@@ -1,0 +1,17 @@
+{
+  "name": "unraid-home",
+  "version": "1.0.0",
+  "description": "Self-populating homepage for Unraid: discovers Docker containers, with themes, alerts, uptime/update status, and Nginx Proxy Manager / Cloudflare Tunnel automation",
+  "main": "server.js",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "mock": "node dev/mock-docker.js",
+    "dev": "DOCKER_HOST=unix:///tmp/mock-docker.sock CONFIG_DIR=./dev-config node server.js",
+    "test": "node --test test/app.test.js"
+  }
+}

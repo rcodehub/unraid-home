@@ -1,0 +1,1345 @@
+'use strict';
+/*
+ * unraid-home — a self-populating homepage for Unraid.
+ * Reads the Docker API (socket or socket-proxy), turns containers into tiles,
+ * and stores user overrides + custom links in /config/settings.json.
+ * No npm dependencies.
+ */
+const http = require('http');
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+
+// Settings file in /config (server-home.env) fills in options before anything reads them.
+const envFile = require('./envfile').load(process.env.CONFIG_DIR || '/config');
+if (envFile.loaded.length) console.log(`settings: ${envFile.loaded.length} option(s) from ${envFile.file}: ${envFile.loaded.join(', ')}`);
+if (envFile.ignored.length) console.warn(`settings: ignored unknown or fixed option(s) in ${envFile.file}: ${envFile.ignored.join(', ')}`);
+if (envFile.error) console.warn(`settings: ${envFile.error}`);
+
+const env = (k, d) => (process.env[k] === undefined || process.env[k] === '' ? d : process.env[k]);
+const bool = (k, d) => /^(1|true|yes|on)$/i.test(env(k, String(d)));
+
+const CFG = {
+  port: parseInt(env('PORT', '8080'), 10),
+  title: env('TITLE', 'Server Home'),
+  hostIp: env('HOST_IP', ''),                    // blank = use whatever hostname the browser used
+  dockerHost: env('DOCKER_HOST', 'unix:///var/run/docker.sock'),
+  configDir: env('CONFIG_DIR', '/config'),
+  showStopped: bool('SHOW_STOPPED', true),
+  onlyWebUI: bool('ONLY_WITH_WEBUI', false),     // true = skip containers with no WebUI label
+  showSelf: bool('SHOW_SELF', false),
+  unraidLink: bool('SHOW_UNRAID_LINK', true),
+  newTab: bool('OPEN_IN_NEW_TAB', true),
+  readOnly: bool('READ_ONLY', false),
+  remoteDomain: env('REMOTE_DOMAIN', ''),          // default main domain for remote URLs (can also be set on the page)
+  remoteTemplate: env('REMOTE_URL_TEMPLATE', 'https://{name}.{domain}'),
+  templatesDir: env('TEMPLATES_DIR', '/templates'), // optional read-only mount of Unraid's templates folder
+  npmUrl: env('NPM_URL', ''),                      // Nginx Proxy Manager admin address, e.g. http://192.168.5.105:7818
+  npmUser: env('NPM_USER', ''),
+  npmPassword: env('NPM_PASSWORD', ''),
+  npmForwardHost: env('NPM_FORWARD_HOST', ''),     // address NPM should forward to (default: the host in NPM_URL)
+  npmAccessList: parseInt(env('NPM_ACCESS_LIST_ID', '0'), 10) || 0,
+  npmInsecure: bool('NPM_INSECURE_TLS', false),
+  npmAutoSync: bool('NPM_AUTO_SYNC', false),
+  cfToken: env('CLOUDFLARE_API_TOKEN', ''),
+  cfAccount: env('CLOUDFLARE_ACCOUNT_ID', ''),
+  cfZone: env('CLOUDFLARE_ZONE_ID', ''),          // optional: looked up from the domain when left out
+  cfTunnel: env('CLOUDFLARE_TUNNEL_ID', ''),
+  cfService: env('CLOUDFLARE_SERVICE', ''),       // where the tunnel sends traffic; default http://<server>:8080 (NPM's http port)
+  cfAccessEmails: env('CLOUDFLARE_ACCESS_EMAILS', ''),
+  cfApiBase: env('CLOUDFLARE_API_BASE', ''),
+  npmSyncMinutes: Math.max(1, parseInt(env('NPM_SYNC_MINUTES', '10'), 10) || 10),
+  uptimeChecks: bool('UPTIME_CHECKS', true),        // check each tile's remote address every few minutes
+  uptimeMinutes: Math.max(1, parseInt(env('UPTIME_MINUTES', '5'), 10) || 5),
+  showStats: bool('SHOW_STATS', true),               // CPU / memory / disks strip at the top
+  statsDisks: env('STATS_DISKS', ''),                // "Array=/mnt/user,Cache=/mnt/cache" (folders mapped into the container)
+  updateFile: env('UPDATE_STATUS_FILE', '/unraid-update-status.json'), // Unraid's update-check results, mapped in read-only
+  iconCdn: env('ICON_CDN', 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/{name}.png'),
+  cacheMs: parseInt(env('CACHE_SECONDS', '5'), 10) * 1000,
+};
+const { summarize } = require('./summaries');
+const events = require('./events')({ configDir: CFG.configDir });
+const sec = require('./security')({ configDir: CFG.configDir, readOnly: CFG.readOnly, events });
+const updates = require('./updates')({ file: CFG.updateFile });
+const statsMod = require('./stats');
+const stats = statsMod({
+  disks: CFG.statsDisks ? statsMod.parseDisks(CFG.statsDisks)
+    : [['Array', '/mnt/user'], ['Cache', '/mnt/cache']].filter(([, p]) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } }).map(([label, p]) => ({ label, path: p })),
+});
+const notify = require('./notify')({ events, selected: () => settings.notifyEvents, title: () => settings.title || CFG.title });
+const cf = require('./cloudflare')({
+  token: CFG.cfToken, accountId: CFG.cfAccount, zoneId: CFG.cfZone, tunnelId: CFG.cfTunnel, apiBase: CFG.cfApiBase || undefined,
+  service: CFG.cfService || `http://${CFG.npmForwardHost || CFG.hostIp || 'localhost'}:8080`,
+  accessEmails: CFG.cfAccessEmails.split(/[,;\s]+/).filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)),
+});
+const npm = require('./npm')({
+  url: CFG.npmUrl, identity: CFG.npmUser, secret: CFG.npmPassword, forwardHost: CFG.npmForwardHost || CFG.hostIp,
+  accessListId: CFG.npmAccessList, insecure: CFG.npmInsecure,
+});
+const SETTINGS_FILE = path.join(CFG.configDir, 'settings.json');
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const SELF_ID = os.hostname(); // Docker sets the hostname to the short container id
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+
+/* ------------------------------------------------------------------ Docker */
+
+function dockerRequest(apiPath) {
+  return new Promise((resolve, reject) => {
+    const opts = { path: apiPath, method: 'GET', headers: { Host: 'docker' } };
+    if (CFG.dockerHost.startsWith('unix://')) {
+      opts.socketPath = CFG.dockerHost.slice('unix://'.length);
+    } else {
+      const u = new URL(CFG.dockerHost.replace(/^tcp:/, 'http:'));
+      opts.hostname = u.hostname;
+      opts.port = u.port || 2375;
+    }
+    const req = http.request(opts, (res) => {
+      let data = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => {
+        if (res.statusCode >= 400) return reject(new Error(`Docker API ${res.statusCode}: ${data.trim()}`));
+        try { resolve(JSON.parse(data)); } catch (e) { reject(new Error('Bad JSON from Docker API')); }
+      });
+    });
+    req.on('error', (e) => reject(new Error(`Cannot reach Docker at ${CFG.dockerHost}: ${e.message}`)));
+    req.setTimeout(5000, () => req.destroy(new Error('Docker API timed out')));
+    req.end();
+  });
+}
+
+const WEB_PORT_HINTS = [80, 443, 8080, 8443, 3000, 5000, 8000, 8081, 9000];
+
+// IP of a container on a custom network (e.g. Unraid br0 / macvlan), if any.
+function containerIp(c) {
+  const mode = (c.HostConfig && c.HostConfig.NetworkMode) || '';
+  if (mode === 'host' || mode === 'bridge' || mode === 'default' || mode.startsWith('container:')) return null;
+  const nets = (c.NetworkSettings && c.NetworkSettings.Networks) || {};
+  for (const [name, n] of Object.entries(nets)) {
+    if (name !== 'bridge' && name !== 'host' && n && n.IPAddress) return n.IPAddress;
+  }
+  return null;
+}
+
+// Resolve Unraid's WebUI template, e.g. "http://[IP]:[PORT:8080]/".
+// [HOST] is left for the browser to fill in (HOST_IP or the hostname in the address bar).
+function resolveWebUI(tpl, c) {
+  const ports = c.Ports || [];
+  const published = ports.some((p) => p.PublicPort);
+  const ip = published ? null : containerIp(c);
+  return tpl
+    .replace(/\[IP\]/gi, ip || '[HOST]')
+    .replace(/\[PORT:(\d+)\]/gi, (_, priv) => {
+      const m = ports.find((p) => String(p.PrivatePort) === priv && p.PublicPort);
+      return m ? String(m.PublicPort) : priv;
+    });
+}
+
+// No WebUI label: guess from the published TCP ports.
+function guessUrl(c) {
+  const rank = (p) => { const i = WEB_PORT_HINTS.indexOf(p.PrivatePort); return i === -1 ? 99 : i; };
+  const tcp = (c.Ports || []).filter((p) => p.PublicPort && p.Type === 'tcp');
+  if (!tcp.length) return null;
+  tcp.sort((a, b) => rank(a) - rank(b) || a.PublicPort - b.PublicPort);
+  const p = tcp[0];
+  const proto = [443, 8443].includes(p.PrivatePort) ? 'https' : 'http';
+  return `${proto}://[HOST]:${p.PublicPort}/`;
+}
+
+function shortImage(image) {
+  if (!image || image.startsWith('sha256:')) return '';
+  const noDigest = image.split('@')[0];
+  const last = noDigest.slice(noDigest.lastIndexOf('/') + 1);
+  return last.split(':')[0];
+}
+
+const truthy = (v) => /^(1|true|yes|on)$/i.test(v || '');
+
+function toApp(c) {
+  const L = c.Labels || {};
+  const id = ((c.Names && c.Names[0]) || c.Id.slice(0, 12)).replace(/^\//, '');
+  const tpl = L['homepage.url'] || L['net.unraid.docker.webui'] || '';
+  let url = tpl ? resolveWebUI(tpl, c) : null;
+  let urlSource = tpl ? (L['homepage.url'] ? 'label' : 'unraid') : null;
+  if (!url && !CFG.onlyWebUI) { url = guessUrl(c); if (url) urlSource = 'ports'; }
+  const img = shortImage(c.Image);
+  const icon = L['homepage.icon'] || L['net.unraid.docker.icon'] ||
+    (CFG.iconCdn && img ? CFG.iconCdn.replace('{name}', encodeURIComponent(img.toLowerCase())) : '');
+  const sum = summarize({ labels: L, id, image: c.Image, shortImage: img, templatesDir: CFG.templatesDir });
+  return {
+    id,
+    summary: sum.summary,
+    summarySource: sum.source,
+    categories: sum.categories,
+    name: L['homepage.name'] || id,
+    url,
+    urlSource,
+    remoteUrl: L['homepage.remote-url'] || '',
+    icon,
+    group: L['homepage.group'] || 'Apps',
+    description: L['homepage.description'] || '',
+    image: c.Image,
+    state: c.State,
+    status: c.Status,
+    health: /\(unhealthy\)/i.test(c.Status || '') ? 'unhealthy' : /\(health: starting\)/i.test(c.Status || '') ? 'starting' : '',
+    update: updates.has(c.Image),
+    hidden: truthy(L['homepage.hide']),
+    self: !!SELF_ID && c.Id.startsWith(SELF_ID),
+  };
+}
+
+let cache = { at: 0, apps: null, error: null };
+
+// Alerts for containers that stopped or got a newer image (only after the first scan, so startup isn't noisy).
+const updateNotified = new Set();
+function watchChanges(before, now) {
+  const prev = new Map((before || []).map((a) => [a.id, a]));
+  for (const a of now) {
+    if (a.self) continue;
+    const p = prev.get(a.id);
+    if (p && p.state === 'running' && a.state !== 'running' && a.state !== 'restarting') events.add({ type: 'container_stopped', detail: `${a.name} is ${a.state}` });
+    if (a.update) {
+      if (!updateNotified.has(a.id)) { updateNotified.add(a.id); if (before) events.add({ type: 'update_available', detail: `${a.name} (${shortImage(a.image) || a.image})` }); }
+    } else updateNotified.delete(a.id);
+  }
+}
+let inflight = null;
+
+async function getApps() {
+  if (cache.apps && !cache.error && Date.now() - cache.at < CFG.cacheMs) return cache;
+  if (!inflight) {
+    inflight = dockerRequest('/containers/json?all=1')
+      .then((list) => {
+        const before = cache.apps;
+        cache = { at: Date.now(), apps: list.map(toApp), error: null };
+        syncDetected(cache.apps);
+        watchChanges(before, cache.apps);
+      })
+      .catch((e) => { cache = { at: Date.now(), apps: cache.apps || [], error: e.message }; })
+      .finally(() => { inflight = null; });
+  }
+  await inflight;
+  return cache;
+}
+
+/* ---------------------------------------------------------------- Settings */
+
+/*
+ * settings.json layout (version 2) — one entry per container, keyed by container name:
+ *
+ *   "apps": {
+ *     "sonarr": {
+ *       "hidden": false,                         <- removed from the homepage?
+ *       "custom":   { "name": "TV", "group": "Media" },   <- your edits (blank = use detected)
+ *       "detected": { "name": "sonarr", "url": "...", "icon": "...", ... },  <- last scan, for reference
+ *       "firstSeen": "2026-10-17T18:20:00.000Z"
+ *     }
+ *   },
+ *   "links": [ ...custom links... ],
+ *   "title": "My Server",                 <- set in Edit mode; overrides the TITLE variable
+ *   "groups": ["Media", "Downloads", ...] <- group order; empty groups you created live here too
+ *   "unraidGroup": "Server"               <- group of the built-in Unraid tile
+ *   "layouts": { "Media": "list" }        <- per-group tile layout: grid (default) | list | row | compact
+ *   "pageLayout": "columns"               <- groups "stacked" (default), side by side in "columns", or placed anywhere ("free")
+ *   "positions": { "Media": { "x": 5, "y": 40, "w": 30 } }  <- "free" layout: left edge and width in % of the page, top in px
+ *   "remoteDomain": "example.com"         <- main domain: containers get https://<container-name>.example.com as their Remote URL
+ *   "theme": "t_ab12cd34ef"               <- active theme id (a built-in id like "nord", or one of "themes")
+ *   "mode": "auto"                        <- default light/dark for visitors: auto | light | dark
+ *   "themes": [ { id, name, light, dark, common } ]   <- your custom themes
+ *
+ * Entries are created the first time a container is seen and are kept even if the
+ * container is stopped or removed, so everything comes back as you left it.
+ * The file can be edited by hand; changes are picked up automatically.
+ */
+
+const VALID_ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+const EDITABLE = ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary'];
+const DETECTED_KEYS = ['name', 'image', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary'];
+
+const DEFAULT_GROUP = 'Apps';
+const LINK_GROUP = 'Links';
+const UNRAID_GROUP = 'Server';
+
+const GROUP_LAYOUTS = ['grid', 'list', 'row', 'compact'];
+const PAGE_LAYOUTS = ['stacked', 'columns', 'free'];
+
+const MODES = ['auto', 'light', 'dark'];
+const THEME_ID = /^[a-zA-Z0-9_-]{1,40}$/;
+const MAX_THEMES = 50;
+
+let settings = {
+  apps: Object.create(null), links: [], title: '', groups: [], unraidGroup: '', layouts: {}, pageLayout: 'stacked', positions: {}, remoteDomain: '',
+  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {},
+};
+
+// "https://Home.Example.com/" -> "home.example.com"; anything that isn't a plausible domain -> ''
+function cleanDomain(v) {
+  if (typeof v !== 'string') return '';
+  const d = v.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/^\*?\./, '').replace(/\.$/, '');
+  return d.length <= 253 && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d) ? d : '';
+}
+
+const remoteDomain = () => settings.remoteDomain || cleanDomain(CFG.remoteDomain);
+
+// The address a container gets when no Remote URL was set for it: https://<container-name>.<domain>
+function autoRemoteUrl(id) {
+  const domain = remoteDomain();
+  const host = String(id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!domain || !host || host.length > 63) return '';
+  const url = CFG.remoteTemplate.replace(/\{name\}/g, host).replace(/\{domain\}/g, domain);
+  return /^https?:\/\/[^\s]+$/i.test(url) ? url : '';
+}
+
+function cleanPos(p) {
+  if (!p || typeof p !== 'object') return null;
+  const x = Number(p.x), y = Number(p.y), w = Number(p.w);
+  if (![x, y, w].every(Number.isFinite)) return null;
+  const cw = Math.min(100, Math.max(10, Math.round(w * 10) / 10));
+  return { x: Math.min(100 - cw, Math.max(0, Math.round(x * 10) / 10)), y: Math.min(20000, Math.max(0, Math.round(y))), w: cw };
+}
+
+function cleanPositions(v) {
+  const out = {};
+  if (v && typeof v === 'object') {
+    for (const [g, p] of Object.entries(v)) {
+      const name = cleanGroupName(g);
+      const pos = cleanPos(p);
+      if (name && name !== '__proto__' && pos) out[name] = pos;
+    }
+  }
+  return out;
+}
+
+function cleanLayouts(v) {
+  const out = {};
+  if (v && typeof v === 'object') {
+    for (const [g, l] of Object.entries(v)) {
+      const name = cleanGroupName(g);
+      if (name && name !== '__proto__' && GROUP_LAYOUTS.includes(l) && l !== 'grid') out[name] = l; // grid is the default
+    }
+  }
+  return out;
+}
+
+// Group names: trimmed, max 60 chars, no control characters.
+function cleanGroupName(v) {
+  // eslint-disable-next-line no-control-regex
+  const s = (typeof v === 'string' ? v : '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 60);
+  return s;
+}
+function uniqueGroups(list) {
+  const out = [];
+  for (const g of Array.isArray(list) ? list : []) {
+    const n = cleanGroupName(g);
+    if (n && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+let settingsMtime = 0;
+let settingsError = null; // set if settings.json can't be parsed; we then refuse to overwrite it
+
+function pickStrings(obj, keys) {
+  const out = {};
+  if (obj && typeof obj === 'object') for (const k of keys) if (typeof obj[k] === 'string' && obj[k]) out[k] = obj[k];
+  return out;
+}
+
+function normalizeEntry(e) {
+  if (!e || typeof e !== 'object') e = {};
+  // Version 1 files stored edits flat on the entry ({ name, group, hidden }).
+  const v1 = !('custom' in e) && !('detected' in e);
+  return {
+    hidden: typeof e.hidden === 'boolean' ? e.hidden : null, // null = decide from label on next scan
+    ...(e.pinned === true ? { pinned: true } : {}),
+    custom: pickStrings(v1 ? e : e.custom, EDITABLE),
+    detected: pickStrings(e.detected, DETECTED_KEYS),
+    ...(e.firstSeen ? { firstSeen: String(e.firstSeen) } : {}),
+  };
+}
+
+const PAGE_NAME_MAX = 30, MAX_PAGES = 12;
+function cleanPages(v) {
+  const out = [];
+  for (const p of Array.isArray(v) ? v : []) {
+    const n = cleanGroupName(p).slice(0, PAGE_NAME_MAX);
+    if (n && !out.includes(n) && out.length < MAX_PAGES) out.push(n);
+  }
+  return out.length > 1 ? out : []; // one page means "no tabs"
+}
+function cleanGroupPages(v, pages) {
+  const out = {};
+  if (v && typeof v === 'object' && pages.length) {
+    for (const [g, p] of Object.entries(v)) {
+      const name = cleanGroupName(g);
+      if (name && name !== '__proto__' && pages.includes(p) && p !== pages[0]) out[name] = p; // first page is the default, so not stored
+    }
+  }
+  return out;
+}
+
+// Turn whatever was in settings.json (or an import) into a clean settings object.
+function normalizeSettings(s) {
+  const apps = Object.create(null);
+  for (const [id, e] of Object.entries((s && s.apps) || {})) if (VALID_ID.test(id)) apps[id] = normalizeEntry(e);
+  const pages = cleanPages(s.pages);
+  return {
+    apps,
+    links: Array.isArray(s.links) ? s.links.filter((l) => l && typeof l === 'object' && l.id).map((l) => { const o = { ...l }; if (o.pinned !== true) delete o.pinned; return o; }) : [],
+    title: typeof s.title === 'string' ? s.title.trim().slice(0, 100) : '',
+    groups: uniqueGroups(s.groups),
+    unraidGroup: cleanGroupName(s.unraidGroup),
+    layouts: cleanLayouts(s.layouts),
+    pageLayout: PAGE_LAYOUTS.includes(s.pageLayout) ? s.pageLayout : 'stacked',
+    positions: cleanPositions(s.positions),
+    remoteDomain: cleanDomain(s.remoteDomain),
+    themes: cleanThemeList(s.themes),
+    theme: typeof s.theme === 'string' && THEME_ID.test(s.theme) ? s.theme : '',
+    mode: MODES.includes(s.mode) ? s.mode : 'auto',
+    notifyEvents: Array.isArray(s.notifyEvents) ? s.notifyEvents.filter((x) => typeof x === 'string').slice(0, 40) : null,
+    pages,
+    groupPages: cleanGroupPages(s.groupPages, pages),
+  };
+}
+
+function loadSettings() {
+  let st;
+  try { st = fs.statSync(SETTINGS_FILE); } catch (e) {
+    if (e.code !== 'ENOENT') console.error(`Could not read ${SETTINGS_FILE}: ${e.message}`);
+    return;
+  }
+  if (st.mtimeMs === settingsMtime) return; // unchanged since last load/save
+  try {
+    settings = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')));
+    settingsMtime = st.mtimeMs;
+    if (settingsError) console.log(`${SETTINGS_FILE} is readable again`);
+    settingsError = null;
+  } catch (e) {
+    if (!settingsError) console.error(`Could not parse ${SETTINGS_FILE}: ${e.message} — changes will not be saved until it is fixed`);
+    settingsError = e.message;
+  }
+}
+
+// The object that is written to settings.json (and offered as the "export").
+function serializeSettings() {
+  const apps = {};
+  for (const id of Object.keys(settings.apps).sort((a, b) => a.localeCompare(b))) apps[id] = settings.apps[id];
+  const out = { version: 2 };
+  if (settings.title) out.title = settings.title;
+  out.groups = settings.groups;
+  if (settings.unraidGroup) out.unraidGroup = settings.unraidGroup;
+  if (Object.keys(settings.layouts).length) out.layouts = settings.layouts;
+  if (settings.pageLayout !== 'stacked') out.pageLayout = settings.pageLayout;
+  if (Object.keys(settings.positions).length) out.positions = settings.positions;
+  if (settings.remoteDomain) out.remoteDomain = settings.remoteDomain;
+  if (settings.theme) out.theme = settings.theme;
+  if (settings.mode !== 'auto') out.mode = settings.mode;
+  if (Array.isArray(settings.notifyEvents)) out.notifyEvents = settings.notifyEvents;
+  if (settings.pages.length) { out.pages = settings.pages; if (Object.keys(settings.groupPages).length) out.groupPages = settings.groupPages; }
+  if (settings.themes.length) out.themes = settings.themes;
+  out.apps = apps;
+  out.links = settings.links;
+  return out;
+}
+
+async function writeSettings() {
+  if (settingsError) {
+    throw new HttpError(503, `Not saving: settings.json has an error (${settingsError}). Fix or delete the file.`);
+  }
+  await fsp.mkdir(CFG.configDir, { recursive: true });
+  const tmp = `${SETTINGS_FILE}.tmp`;
+  await fsp.writeFile(tmp, `${JSON.stringify(serializeSettings(), null, 2)}\n`);
+  await fsp.rename(tmp, SETTINGS_FILE);
+  settingsMtime = (await fsp.stat(SETTINGS_FILE)).mtimeMs;
+}
+
+// Serialise writes so concurrent saves can't interleave.
+let saveChain = Promise.resolve();
+function saveSettings() {
+  const p = saveChain.then(writeSettings);
+  saveChain = p.catch(() => {});
+  return p;
+}
+
+function entryFor(id) {
+  if (!settings.apps[id]) settings.apps[id] = { hidden: null, custom: {}, detected: {} };
+  return settings.apps[id];
+}
+
+// Record every container we see. Runs after each successful scan; writes only if something changed.
+function syncDetected(apps) {
+  loadSettings();
+  if (settingsError) return;
+  let changed = false;
+  const now = new Date().toISOString();
+  for (const a of apps) {
+    if (a.self && !CFG.showSelf) continue;
+    const isNew = !settings.apps[a.id];
+    const e = entryFor(a.id);
+    if (!e.firstSeen) { e.firstSeen = now; changed = true; }
+    if (typeof e.hidden !== 'boolean') { e.hidden = a.hidden; changed = true; } // honour homepage.hide label once
+    // A stopped container reports no port mappings, so keep the URL from when it was running.
+    const keys = a.state === 'running' || isNew ? DETECTED_KEYS : DETECTED_KEYS.filter((k) => k !== 'url');
+    for (const k of keys) {
+      const v = a[k] || '';
+      if ((e.detected[k] || '') !== v) {
+        if (v) e.detected[k] = v; else delete e.detected[k];
+        changed = true;
+      }
+    }
+  }
+  if (changed) saveSettings().catch((err) => console.error(`Could not save settings: ${err.message}`));
+}
+
+function applySettings(app) {
+  const e = settings.apps[app.id] || { hidden: null, custom: {}, detected: {} };
+  const auto = {};
+  for (const k of EDITABLE) auto[k] = app[k] || '';
+  // Stopped containers report no port mappings, so their live URL is unreliable; use the remembered one.
+  if (app.state !== 'running' && e.detected.url) auto.url = e.detected.url;
+  // Remote URL: the container's own label, else (if a domain is set) https://<container-name>.<domain> for anything with a web UI.
+  if (!auto.remoteUrl && (auto.url || e.custom.url)) auto.remoteUrl = autoRemoteUrl(app.id);
+  const out = { ...app, auto, custom: { ...e.custom }, firstSeen: e.firstSeen || null };
+  for (const k of EDITABLE) out[k] = e.custom[k] || auto[k];
+  out.url = out.url || null;
+  if (e.custom.remoteUrl === '-') out.remoteUrl = ''; // "-" = keep this tile off the remote view
+  out.hidden = typeof e.hidden === 'boolean' ? e.hidden : app.hidden;
+  out.pinned = e.pinned === true;
+  return out;
+}
+
+async function buildPayload(ctx) {
+  loadSettings();
+  const { apps, error, at } = await getApps();
+  let list = apps.filter((a) => CFG.showSelf || !a.self).map(applySettings);
+  if (!CFG.showStopped) list = list.filter((a) => a.state === 'running');
+  if (CFG.onlyWebUI) list = list.filter((a) => a.url);
+
+  // Remembered containers that no longer exist on the server (only meaningful after a good scan).
+  const present = new Set(apps.map((a) => a.id));
+  const missing = error ? [] : Object.entries(settings.apps)
+    .filter(([id]) => !present.has(id))
+    .map(([id, e]) => ({
+      id,
+      name: e.custom.name || e.detected.name || id,
+      image: e.detected.image || '',
+      icon: e.custom.icon || e.detected.icon || '',
+      firstSeen: e.firstSeen || null,
+    }));
+
+  const links = settings.links.map((l) => ({ ...l, group: l.group || LINK_GROUP }));
+  if (CFG.unraidLink) {
+    links.unshift({
+      id: 'unraid', builtin: true, name: 'Unraid', url: 'http://[HOST]/', group: settings.unraidGroup || UNRAID_GROUP,
+      icon: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/unraid.png',
+      description: 'Server dashboard',
+    });
+  }
+
+  // Group order: the saved order first (including empty groups you created), then any others A–Z.
+  const inUse = new Set([...list.map((a) => a.group), ...links.map((l) => l.group)]);
+  const groups = [...settings.groups, ...[...inUse].filter((g) => !settings.groups.includes(g)).sort((a, b) => a.localeCompare(b))];
+
+  const remote = !!(ctx && ctx.remote);
+  let shownApps = list, shownLinks = links, shownGroups = groups, shownMissing = missing;
+  if (!remote) {
+    shownApps = list.map((a) => ({ ...a, remoteStatus: uptime.get(a.id) }));
+    shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id) }));
+  }
+  if (remote) {
+    // Over the internet only tiles with a Remote URL appear, and they link to that address, so the
+    // payload carries no LAN addresses, container images, settings or error details.
+    const slim = (x) => ({ id: x.id, name: x.name, url: x.remoteUrl, pinned: !!x.pinned, icon: x.icon, group: x.group, description: x.description || '', summary: x.summary || '', state: x.state, status: '' });
+    shownApps = list.filter((a) => a.remoteUrl && !a.hidden).map(slim);
+    shownLinks = links.filter((l) => l.remoteUrl && !l.builtin).map(slim);
+    shownMissing = [];
+    const used = new Set([...shownApps, ...shownLinks].map((x) => x.group));
+    shownGroups = groups.filter((g) => used.has(g));
+  }
+
+  return {
+    title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
+    remoteDomain: remote ? '' : settings.remoteDomain, remoteDomainDefault: remote ? '' : cleanDomain(CFG.remoteDomain),
+    stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
+    monitor: remote ? null : { uptime: CFG.uptimeChecks, minutes: CFG.uptimeMinutes, updatesFile: updates.available(), items: uptime.all().map((x) => ({ ...x, name: (list.find((a) => a.id === x.id) || links.find((l) => l.id === x.id) || {}).name || x.id })) },
+    notify: remote ? null : { channels: notify.channels(), catalog: notify.catalog.map((c) => ({ id: c.id, label: c.label })), chosen: notify.chosen() },
+    cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
+    npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
+    readOnly: ctx ? !ctx.canEdit : CFG.readOnly, remote, auth: ctx ? sec.status(ctx) : { enabled: false },
+    scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
+    apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
+    layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
+    themes: settings.themes, theme: settings.theme, mode: settings.mode,
+  };
+}
+
+/* ------------------------------------------------------------------ Uptime of remote addresses */
+
+function uptimeTargets() {
+  loadSettings();
+  const out = [];
+  for (const a of (cache.apps || []).filter((x) => CFG.showSelf || !x.self).map(applySettings)) {
+    if (!a.hidden && a.state === 'running' && /^https?:\/\//i.test(a.remoteUrl || '')) out.push({ id: a.id, name: a.name, url: a.remoteUrl });
+  }
+  for (const l of settings.links) {
+    if (/^https?:\/\//i.test(l.remoteUrl || '') && l.remoteUrl !== '-') out.push({ id: l.id, name: l.name || l.id, url: l.remoteUrl });
+  }
+  return out;
+}
+const uptime = require('./uptime')({ targets: uptimeTargets, events, minutes: CFG.uptimeMinutes });
+
+/* ------------------------------------------------------------------ Nginx Proxy Manager sync */
+
+// One entry per container that has a web UI and a Remote URL: which public host name should reach which LAN address.
+async function npmItems() {
+  loadSettings();
+  const { apps, error } = await getApps();
+  if (error) throw new HttpError(502, `Docker scan failed: ${error}`);
+  const fwd = npm.forwardHost || 'localhost';
+  const items = [];
+  for (const a of apps.filter((x) => CFG.showSelf || !x.self).map(applySettings)) {
+    if (a.hidden || !a.remoteUrl || !a.url) continue;
+    try {
+      const r = new URL(a.remoteUrl);
+      const l = new URL(a.url.replace(/\[HOST\]/gi, fwd));
+      if (!/^https?:$/.test(l.protocol)) continue;
+      items.push({
+        id: a.id, name: a.name, domain: r.hostname.toLowerCase(), scheme: l.protocol.slice(0, -1),
+        host: l.hostname, port: Number(l.port) || (l.protocol === 'https:' ? 443 : 80),
+      });
+    } catch { /* unusable address: skip it */ }
+  }
+  return items.sort((x, y) => x.domain.localeCompare(y.domain));
+}
+
+function npmReady() {
+  if (!npm.configured) throw new HttpError(400, 'Nginx Proxy Manager is not set up. Set NPM_URL, NPM_USER and NPM_PASSWORD on the container.');
+}
+
+// Optional: create any missing hosts on a timer (never edits or deletes).
+async function npmAutoSync() {
+  try {
+    const made = (await npm.create(await npmItems())).filter((r) => r.ok);
+    if (made.length) events.add({ type: 'npm_created', detail: made.map((r) => r.domain).join(', ') });
+    if (made.length) console.log(`npm sync: created ${made.length} proxy host(s): ${made.map((r) => r.domain).join(', ')}`);
+  } catch (e) {
+    console.error(`npm sync: ${e.message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ Groups */
+
+const detectedGroup = (e) => e.detected.group || DEFAULT_GROUP;
+const appGroup = (e) => e.custom.group || detectedGroup(e);
+
+function setAppGroup(e, group) {
+  if (group === detectedGroup(e)) delete e.custom.group; else e.custom.group = group;
+}
+
+// Every group currently holding something (remembered containers included).
+function groupsInUse() {
+  const s = new Set();
+  for (const e of Object.values(settings.apps)) s.add(appGroup(e));
+  for (const l of settings.links) s.add(l.group || LINK_GROUP);
+  if (CFG.unraidLink) s.add(settings.unraidGroup || UNRAID_GROUP);
+  return s;
+}
+
+// Move everything in group `from` into group `to` (used by rename and delete).
+function moveGroupMembers(from, to) {
+  for (const e of Object.values(settings.apps)) if (appGroup(e) === from) setAppGroup(e, to);
+  for (const l of settings.links) if ((l.group || LINK_GROUP) === from) l.group = to;
+  if ((settings.unraidGroup || UNRAID_GROUP) === from) settings.unraidGroup = to === UNRAID_GROUP ? '' : to;
+}
+
+function requireGroupName(v, field = 'Group name') {
+  const n = cleanGroupName(v);
+  if (!n) throw new HttpError(400, `${field} is required`);
+  return n;
+}
+
+/* ------------------------------------------------------------- Validation */
+
+const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+function cleanUrl(v, field) {
+  const s = str(v, 2000);
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) throw new HttpError(400, `${field} must start with http:// or https://`);
+  return s;
+}
+
+function cleanEntry(b, { requireName = false, requireUrl = false } = {}) {
+  if (!b || typeof b !== 'object') throw new HttpError(400, 'Expected a JSON object');
+  const out = {};
+  const name = str(b.name, 100);
+  if (name) out.name = name; else if (requireName) throw new HttpError(400, 'Name is required');
+  const url = cleanUrl(b.url, 'URL');
+  if (url) out.url = url; else if (requireUrl) throw new HttpError(400, 'URL is required');
+  const remoteUrl = str(b.remoteUrl, 2000) === '-' ? '-' : cleanUrl(b.remoteUrl, 'Remote URL');
+  if (remoteUrl) out.remoteUrl = remoteUrl;
+  const iconStr = str(b.icon, 2000);
+  const icon = ICON_UPLOAD.test(iconStr) ? iconStr : cleanUrl(b.icon, 'Icon');
+  if (icon) out.icon = icon;
+  const group = cleanGroupName(b.group);
+  if (group) out.group = group;
+  const summary = str(b.summary, 400);
+  if (summary) out.summary = summary;
+  const description = str(b.description, 200);
+  if (description) out.description = description;
+  if (typeof b.hidden === 'boolean') out.hidden = b.hidden;
+  if (typeof b.pinned === 'boolean') out.pinned = b.pinned;
+  return out;
+}
+
+/* ------------------------------------------------------------------ Themes */
+
+// A theme is { name, light: {palette}, dark: {palette}, common: {...} }. Everything is validated down to
+// known keys and safe values, so a theme (including an imported one) can't put anything odd into the page.
+const PALETTE_KEYS = ['bg', 'bg2', 'surface', 'text', 'muted', 'border', 'accent', 'titleColor', 'groupColor'];
+const ENUMS = {
+  shadow: ['none', 'soft', 'strong'],
+  density: ['compact', 'comfortable', 'spacious'],
+  font: ['system', 'serif', 'mono', 'rounded'],
+  bgSize: ['cover', 'contain', 'tile'],
+};
+const RANGES = { radius: [0, 32], borderWidth: [0, 4], titleSize: [14, 48], tileOpacity: [20, 100], tileBlur: [0, 30], bgDim: [0, 90], bgBlur: [0, 30] };
+const BG_UPLOAD = /^backgrounds\/[a-f0-9]{16}\.(png|jpe?g|webp|gif)$/;
+const ICON_UPLOAD = /^icons\/[a-f0-9]{16}\.(png|jpe?g|webp|gif)$/;
+const MAX_ICON = 512 * 1024;
+
+function cleanColor(v) {
+  if (typeof v !== 'string') return '';
+  const m = v.trim().match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/);
+  if (!m) return '';
+  const h = m[1].length === 3 ? m[1].split('').map((c) => c + c).join('') : m[1];
+  return `#${h.toLowerCase()}`;
+}
+
+function cleanPalette(p) {
+  const out = {};
+  if (p && typeof p === 'object') for (const k of PALETTE_KEYS) { const c = cleanColor(p[k]); if (c) out[k] = c; }
+  return out;
+}
+
+function cleanThemeCommon(c, strict) {
+  const out = {};
+  if (!c || typeof c !== 'object') return out;
+  for (const [k, [min, max]] of Object.entries(RANGES)) {
+    if (c[k] === undefined || c[k] === '') continue;
+    const n = Number(c[k]);
+    if (Number.isFinite(n)) out[k] = Math.min(max, Math.max(min, Math.round(n)));
+  }
+  for (const [k, allowed] of Object.entries(ENUMS)) if (allowed.includes(c[k])) out[k] = c[k];
+  const img = str(c.bgImage, 2000);
+  if (img) {
+    if (/^https?:\/\//i.test(img) || BG_UPLOAD.test(img)) out.bgImage = img;
+    else if (strict) throw new HttpError(400, 'Background image must be an http(s) address or an image uploaded here');
+  }
+  if (typeof c.customCss === 'string' && c.customCss.trim()) out.customCss = c.customCss.slice(0, 8000);
+  return out;
+}
+
+function cleanTheme(b, strict = true) {
+  if (!b || typeof b !== 'object') throw new HttpError(400, 'Expected a theme object');
+  const name = str(b.name, 40);
+  if (!name) throw new HttpError(400, 'A theme needs a name');
+  return { name, light: cleanPalette(b.light), dark: cleanPalette(b.dark), common: cleanThemeCommon(b.common, strict) };
+}
+
+function cleanThemeList(list) {
+  const out = [];
+  for (const t of Array.isArray(list) ? list : []) {
+    if (!t || typeof t.id !== 'string' || !THEME_ID.test(t.id) || out.some((x) => x.id === t.id)) continue;
+    try { out.push({ id: t.id, ...cleanTheme(t, false) }); } catch { /* skip unreadable themes */ }
+    if (out.length >= MAX_THEMES) break;
+  }
+  return out;
+}
+
+// Raw image upload: the first bytes must really be PNG / JPEG / GIF / WebP.
+function imageExt(buf) {
+  if (buf.length < 12) return '';
+  if (buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG') return 'png';
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  if (buf.toString('latin1', 0, 4) === 'GIF8') return 'gif';
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return 'webp';
+  return '';
+}
+
+const MAX_UPLOAD = 8 * 1024 * 1024;
+
+function readBody(req, max) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let tooBig = false;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (tooBig) return; // keep reading (and discarding) so the browser still receives our 413 message
+      if (size > max) {
+        tooBig = true;
+        chunks.length = 0;
+        reject(new HttpError(413, `File too large (limit ${Math.round(max / 1048576)} MB)`));
+      } else chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function readJson(req) {
+  // Requiring application/json blocks cross-site "simple" form/text posts (CSRF).
+  if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) {
+    return Promise.reject(new HttpError(415, 'Content-Type must be application/json'));
+  }
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 64 * 1024) { reject(new HttpError(413, 'Body too large')); req.destroy(); } else chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); }
+      catch { reject(new HttpError(400, 'Invalid JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/* ------------------------------------------------------------------ Routes */
+
+function send(res, code, body, type = 'application/json; charset=utf-8') {
+  const data = type.startsWith('application/json') ? JSON.stringify(body) : body;
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(data);
+}
+
+async function handleApi(req, res, rawPath, ctx) {
+  const m = req.method;
+  if (rawPath === '/api/health') return send(res, 200, { ok: true });
+  if (await sec.handleAuthApi(req, res, rawPath, ctx, { send, readJson, HttpError })) return undefined;
+  if (rawPath === '/api/home' && m === 'GET') return send(res, 200, await buildPayload(ctx));
+
+  // GET /api/activity — recent sign-ins, lockouts, alerts-worthy events (your home network only)
+  if (rawPath === '/api/activity' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'The activity log is only shown from your home network');
+    return send(res, 200, { events: events.recent(150) });
+  }
+
+  // GET /api/export — your whole settings.json as a download (no passwords or keys are in it)
+  if (rawPath === '/api/export' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'Export is only available from your home network');
+    loadSettings();
+    const body = JSON.stringify(serializeSettings(), null, 2);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="server-home-settings.json"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(body);
+  }
+
+  if (m === 'GET') throw new HttpError(404, 'Not found');
+  if (!ctx.canEdit) {
+    if (ctx.remote && !CFG.readOnly) sec.note('edit_blocked', ctx.ci, `${m} ${rawPath}`);
+    throw new HttpError(403, CFG.readOnly ? 'Editing is disabled (READ_ONLY=true)' : 'Editing is only allowed from your home network (REMOTE_READ_ONLY)');
+  }
+  loadSettings(); // pick up any hand edits before changing anything
+
+  // POST /api/npm/plan  -> what would be created in Nginx Proxy Manager (changes nothing)
+  // POST /api/npm/sync  { "ids": ["sonarr", ...] }  -> create the missing hosts (all of them if "ids" is left out)
+  if ((rawPath === '/api/npm/plan' || rawPath === '/api/npm/sync') && m === 'POST') {
+    const b = await readJson(req);
+    npmReady();
+    const items = await npmItems();
+    try {
+      if (rawPath === '/api/npm/plan') return send(res, 200, { ...(await npm.plan(items)), forwardHost: npm.forwardHost });
+      const only = Array.isArray(b.ids) ? new Set(b.ids.filter((x) => typeof x === 'string')) : null;
+      const results = await npm.create(items, only);
+      const madeNow = results.filter((r) => r.ok);
+      if (madeNow.length) events.add({ type: 'npm_created', detail: madeNow.map((r) => r.domain).join(', ') });
+      console.log(`npm sync: created ${results.filter((r) => r.ok).length}, failed ${results.filter((r) => !r.ok).length}`);
+      return send(res, 200, { results, ...(await npm.plan(await npmItems())) });
+    } catch (e) {
+      throw new HttpError(502, e.message);
+    }
+  }
+
+  // POST /api/cloudflare/plan   -> what would be added in Cloudflare (changes nothing)
+  // POST /api/cloudflare/apply   { "steps": ["access","tunnel","dns"] }  -> add what is missing (all steps if left out)
+  if ((rawPath === '/api/cloudflare/plan' || rawPath === '/api/cloudflare/apply') && m === 'POST') {
+    const b = await readJson(req);
+    if (!cf.configured) throw new HttpError(400, 'Cloudflare is not set up. Set CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID on the container.');
+    const domain = remoteDomain();
+    if (!domain) throw new HttpError(400, 'Set the Remote domain first (the main domain, e.g. example.com).');
+    if (rawPath === '/api/cloudflare/plan') return send(res, 200, await cf.plan(domain));
+    const steps = Array.isArray(b.steps) ? b.steps.filter((x) => ['access', 'tunnel', 'dns'].includes(x)) : [];
+    const results = await cf.apply(domain, steps);
+    const done = results.filter((r) => r.ok && !/^Skipped/.test(r.detail));
+    if (done.length) events.add({ type: 'cloudflare_changed', detail: done.map((r) => r.detail).join('; ') });
+    console.log(`cloudflare: ${done.length} change(s), ${results.filter((r) => !r.ok).length} failed`);
+    return send(res, 200, { results, ...(await cf.plan(domain)) });
+  }
+
+  // PUT /api/settings  { "title": "...", "pageLayout": "stacked"|"columns" }  — send either or both.
+  // A blank title falls back to the TITLE variable.
+  if (rawPath === '/api/settings' && m === 'PUT') {
+    const b = await readJson(req);
+    if ('title' in b) {
+      if (typeof b.title !== 'string') throw new HttpError(400, '"title" must be a string');
+      settings.title = b.title.trim().slice(0, 100);
+    }
+    if ('pageLayout' in b) {
+      if (!PAGE_LAYOUTS.includes(b.pageLayout)) throw new HttpError(400, `"pageLayout" must be one of: ${PAGE_LAYOUTS.join(', ')}`);
+      settings.pageLayout = b.pageLayout;
+    }
+    if ('remoteDomain' in b) {
+      if (typeof b.remoteDomain !== 'string') throw new HttpError(400, '"remoteDomain" must be a string');
+      const d = cleanDomain(b.remoteDomain);
+      if (b.remoteDomain.trim() && !d) throw new HttpError(400, 'That doesn\'t look like a domain name (e.g. example.com)');
+      settings.remoteDomain = d;
+    }
+    if (!('title' in b) && !('pageLayout' in b) && !('remoteDomain' in b)) throw new HttpError(400, 'Nothing to change');
+    await saveSettings();
+    return send(res, 200, { ok: true, title: settings.title || CFG.title, pageLayout: settings.pageLayout });
+  }
+
+  // POST /api/uptime/check — check every remote address now
+  if (rawPath === '/api/uptime/check' && m === 'POST') {
+    if (!CFG.uptimeChecks) throw new HttpError(400, 'Uptime checks are turned off (UPTIME_CHECKS=false)');
+    await uptime.checkAll();
+    return send(res, 200, { ok: true });
+  }
+
+  // PUT /api/notify  { "events": ["lockout", ...] }  — which events send an alert.   POST /api/notify/test  — send a test alert
+  if (rawPath === '/api/notify' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!Array.isArray(b.events)) throw new HttpError(400, '"events" must be a list');
+    const known = new Set(notify.catalog.map((c) => c.id));
+    settings.notifyEvents = [...new Set(b.events.filter((x) => typeof x === 'string' && known.has(x)))];
+    await saveSettings();
+    return send(res, 200, { ok: true, chosen: notify.chosen() });
+  }
+  if (rawPath === '/api/notify/test' && m === 'POST') {
+    if (!notify.channels().length) throw new HttpError(400, 'No alert channel is set up. Add NOTIFY_NTFY_URL, NOTIFY_GOTIFY_URL + NOTIFY_GOTIFY_TOKEN, NOTIFY_DISCORD_WEBHOOK, NOTIFY_WEBHOOK_URL, or NOTIFY_SMTP_HOST + NOTIFY_EMAIL_TO.');
+    const r = await notify.test();
+    return send(res, 200, { results: Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.ok ? 'sent' : `failed (${v.error || v.status})`])) });
+  }
+
+  // PUT /api/theme  { "active": "nord", "mode": "auto"|"light"|"dark" }  — pick the theme / default mode for visitors
+  if (rawPath === '/api/theme' && m === 'PUT') {
+    const b = await readJson(req);
+    if ('active' in b) {
+      if (typeof b.active !== 'string' || (b.active !== '' && !THEME_ID.test(b.active))) throw new HttpError(400, 'Bad theme id');
+      settings.theme = b.active === 'default' ? '' : b.active;
+    }
+    if ('mode' in b) {
+      if (!MODES.includes(b.mode)) throw new HttpError(400, `"mode" must be one of: ${MODES.join(', ')}`);
+      settings.mode = b.mode;
+    }
+    if (!('active' in b) && !('mode' in b)) throw new HttpError(400, 'Nothing to change');
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // POST /api/themes  { name, light, dark, common }  — create a custom theme
+  if (rawPath === '/api/themes' && m === 'POST') {
+    if (settings.themes.length >= MAX_THEMES) throw new HttpError(400, `Up to ${MAX_THEMES} custom themes`);
+    const t = { id: `t_${crypto.randomBytes(5).toString('hex')}`, ...cleanTheme(await readJson(req)) };
+    settings.themes.push(t);
+    await saveSettings();
+    return send(res, 201, { ok: true, id: t.id });
+  }
+
+  // PUT /api/themes/:id  — replace a custom theme.   DELETE /api/themes/:id  — remove it
+  const themeMatch = rawPath.match(/^\/api\/themes\/([^/]+)$/);
+  if (themeMatch) {
+    const id = decodeURIComponent(themeMatch[1]);
+    const i = settings.themes.findIndex((t) => t.id === id);
+    if (i === -1) throw new HttpError(404, 'Theme not found');
+    if (m === 'PUT') {
+      settings.themes[i] = { id, ...cleanTheme(await readJson(req)) };
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+    if (m === 'DELETE') {
+      settings.themes.splice(i, 1);
+      if (settings.theme === id) settings.theme = '';
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+  }
+
+  // POST /api/icons  (raw image bytes, up to 512 KB)  — a custom tile icon, stored in /config/icons, returns { url }
+  if (rawPath === '/api/icons' && m === 'POST') {
+    const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(ct)) throw new HttpError(415, 'Upload a PNG, JPEG, WebP or GIF image');
+    const buf = await readBody(req, MAX_ICON);
+    const ext = imageExt(buf);
+    if (!ext) throw new HttpError(400, 'That file is not a valid PNG, JPEG, WebP or GIF image');
+    const file = `${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}.${ext}`;
+    await fsp.mkdir(path.join(CFG.configDir, 'icons'), { recursive: true });
+    await fsp.writeFile(path.join(CFG.configDir, 'icons', file), buf);
+    return send(res, 201, { ok: true, url: `icons/${file}` });
+  }
+
+  // Pages (tabs). Nothing is shown until there are two or more. The first page is where unassigned groups live.
+  //   POST /api/pages {name} · POST /api/pages/rename {from,to} · POST /api/pages/delete {name} · PUT /api/groups/page {name, page}
+  if (rawPath === '/api/pages' && m === 'POST') {
+    const name = cleanGroupName((await readJson(req)).name).slice(0, PAGE_NAME_MAX);
+    if (!name) throw new HttpError(400, 'A page needs a name');
+    if (settings.pages.includes(name)) throw new HttpError(400, 'There is already a page with that name');
+    if (settings.pages.length >= MAX_PAGES) throw new HttpError(400, `At most ${MAX_PAGES} pages`);
+    settings.pages = settings.pages.length ? [...settings.pages, name] : ['Home', name];
+    await saveSettings();
+    return send(res, 201, { ok: true });
+  }
+  if (rawPath === '/api/pages/rename' && m === 'POST') {
+    const b = await readJson(req);
+    const from = cleanGroupName(b.from), to = cleanGroupName(b.to).slice(0, PAGE_NAME_MAX);
+    const i = settings.pages.indexOf(from);
+    if (i === -1) throw new HttpError(404, 'No such page');
+    if (!to) throw new HttpError(400, 'A page needs a name');
+    if (to !== from && settings.pages.includes(to)) throw new HttpError(400, 'There is already a page with that name');
+    settings.pages[i] = to;
+    for (const [g, p] of Object.entries(settings.groupPages)) if (p === from) settings.groupPages[g] = to;
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+  if (rawPath === '/api/pages/delete' && m === 'POST') {
+    const name = cleanGroupName((await readJson(req)).name);
+    const i = settings.pages.indexOf(name);
+    if (i === -1) throw new HttpError(404, 'No such page');
+    // Its groups move to the first page (or, if the first page was deleted, to the page that becomes first).
+    const rest = settings.pages.filter((p) => p !== name);
+    for (const [g, p] of Object.entries(settings.groupPages)) if (p === name) delete settings.groupPages[g];
+    settings.pages = rest.length > 1 ? rest : [];
+    settings.groupPages = cleanGroupPages(settings.groupPages, settings.pages);
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+  if (rawPath === '/api/groups/page' && m === 'PUT') {
+    const b = await readJson(req);
+    const name = requireGroupName(b.name);
+    if (!settings.pages.length) throw new HttpError(400, 'Add a page first');
+    const page = cleanGroupName(b.page);
+    if (!settings.pages.includes(page)) throw new HttpError(400, 'No such page');
+    if (page === settings.pages[0]) delete settings.groupPages[name]; else settings.groupPages[name] = page;
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // GET-style export lives above (it is a download). POST /api/import { settings: {...} } replaces everything, after backing up.
+  if (rawPath === '/api/import' && m === 'POST') {
+    const raw = await readBody(req, 4 * 1024 * 1024);
+    let parsed;
+    try { parsed = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'That file is not valid JSON'); }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('apps' in parsed || 'links' in parsed || 'groups' in parsed || 'themes' in parsed)) {
+      throw new HttpError(400, 'That does not look like a Server Home settings file');
+    }
+    if (settingsError) throw new HttpError(503, `Not importing: settings.json has an error (${settingsError}). Fix or delete the file first.`);
+    const next = normalizeSettings(parsed);
+    try { await fsp.copyFile(SETTINGS_FILE, `${SETTINGS_FILE}.bak`); } catch { /* nothing to back up yet */ }
+    settings = next;
+    await saveSettings();
+    cache.at = 0;
+    return send(res, 200, { ok: true, apps: Object.keys(next.apps).length, links: next.links.length, groups: next.groups.length, themes: next.themes.length });
+  }
+
+  // POST /api/backgrounds  (raw image bytes)  — stored in /config/backgrounds, returns { url }
+  if (rawPath === '/api/backgrounds' && m === 'POST') {
+    const ct = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(ct)) throw new HttpError(415, 'Upload a PNG, JPEG, WebP or GIF image');
+    const buf = await readBody(req, MAX_UPLOAD);
+    const ext = imageExt(buf);
+    if (!ext) throw new HttpError(400, 'That file is not a valid PNG, JPEG, WebP or GIF image');
+    const file = `${crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16)}.${ext}`;
+    await fsp.mkdir(path.join(CFG.configDir, 'backgrounds'), { recursive: true });
+    await fsp.writeFile(path.join(CFG.configDir, 'backgrounds', file), buf);
+    return send(res, 201, { ok: true, url: `backgrounds/${file}` });
+  }
+
+  // PUT /api/groups/positions  { "positions": { "Media": {x,y,w}, "Old": null } }  — "free" layout; null forgets a position
+  if (rawPath === '/api/groups/positions' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!b.positions || typeof b.positions !== 'object') throw new HttpError(400, '"positions" must be an object');
+    for (const [g, p] of Object.entries(b.positions)) {
+      const name = requireGroupName(g);
+      if (p === null) { delete settings.positions[name]; continue; }
+      const pos = cleanPos(p);
+      if (!pos) throw new HttpError(400, `Bad position for “${name}” (need numbers x, y, w)`);
+      settings.positions[name] = pos;
+    }
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // PUT /api/groups/layout  { "name": "Media", "layout": "grid"|"list"|"row"|"compact" }
+  if (rawPath === '/api/groups/layout' && m === 'PUT') {
+    const b = await readJson(req);
+    const name = requireGroupName(b.name);
+    if (!GROUP_LAYOUTS.includes(b.layout)) throw new HttpError(400, `"layout" must be one of: ${GROUP_LAYOUTS.join(', ')}`);
+    if (b.layout === 'grid') delete settings.layouts[name]; else settings.layouts[name] = b.layout;
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // POST /api/groups  { "name": "Media" }  — create a (possibly empty) group at the end
+  if (rawPath === '/api/groups' && m === 'POST') {
+    const name = requireGroupName((await readJson(req)).name);
+    if (!settings.groups.includes(name)) {
+      // Pin the current order first so the new group lands at the end, not sorted in.
+      const current = (await buildPayload()).groups;
+      settings.groups = uniqueGroups([...current, name]);
+    }
+    await saveSettings();
+    return send(res, 201, { ok: true, name });
+  }
+
+  // PUT /api/groups  { "order": ["Media", "Downloads", ...] }  — reorder
+  if (rawPath === '/api/groups' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!Array.isArray(b.order)) throw new HttpError(400, '"order" must be a list of group names');
+    settings.groups = uniqueGroups(b.order);
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // POST /api/groups/rename  { "from": "Apps", "to": "Media" }  — renaming onto an existing group merges them
+  if (rawPath === '/api/groups/rename' && m === 'POST') {
+    const b = await readJson(req);
+    const from = requireGroupName(b.from, '"from"');
+    const to = requireGroupName(b.to, 'New name');
+    if (from !== to) {
+      moveGroupMembers(from, to);
+      const i = settings.groups.indexOf(from);
+      if (i !== -1) settings.groups[i] = to;
+      settings.groups = uniqueGroups(settings.groups);
+      // The group keeps its layout under the new name (if merging into an existing group, that group's layout wins).
+      if (settings.layouts[from]) {
+        if (!settings.layouts[to]) settings.layouts[to] = settings.layouts[from];
+        delete settings.layouts[from];
+      }
+      if (settings.positions[from]) {
+        if (!settings.positions[to]) settings.positions[to] = settings.positions[from];
+        delete settings.positions[from];
+      }
+      if (settings.groupPages[from]) {
+        if (!settings.groupPages[to]) settings.groupPages[to] = settings.groupPages[from];
+        delete settings.groupPages[from];
+      }
+      await saveSettings();
+    }
+    return send(res, 200, { ok: true });
+  }
+
+  // POST /api/groups/delete  { "name": "Old", "moveTo": "Apps" }  — anything in it moves to moveTo
+  if (rawPath === '/api/groups/delete' && m === 'POST') {
+    const b = await readJson(req);
+    const name = requireGroupName(b.name);
+    const moveTo = cleanGroupName(b.moveTo) || DEFAULT_GROUP;
+    if (moveTo === name && groupsInUse().has(name)) {
+      throw new HttpError(400, `“${name}” isn't empty. Pick another group to move its items to.`);
+    }
+    moveGroupMembers(name, moveTo);
+    settings.groups = settings.groups.filter((g) => g !== name);
+    delete settings.layouts[name];
+    delete settings.positions[name];
+    delete settings.groupPages[name];
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  // PUT /api/move  { "kind": "app"|"link", "id": "...", "group": "..." }  — move one tile
+  if (rawPath === '/api/move' && m === 'PUT') {
+    const b = await readJson(req);
+    const group = requireGroupName(b.group);
+    const id = typeof b.id === 'string' ? b.id : '';
+    if (b.kind === 'app') {
+      if (!VALID_ID.test(id)) throw new HttpError(400, 'Bad container name');
+      setAppGroup(entryFor(id), group);
+    } else if (b.kind === 'link' && id === 'unraid') {
+      settings.unraidGroup = group === UNRAID_GROUP ? '' : group;
+    } else if (b.kind === 'link') {
+      const l = settings.links.find((x) => x.id === id);
+      if (!l) throw new HttpError(404, 'Link not found');
+      l.group = group;
+    } else {
+      throw new HttpError(400, '"kind" must be "app" or "link"');
+    }
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  let match = rawPath.match(/^\/api\/apps\/([^/]+)(\/hidden|\/pinned)?$/);
+  if (match) {
+    const id = decodeURIComponent(match[1]);
+    if (!VALID_ID.test(id)) throw new HttpError(400, 'Bad container name');
+
+    // PUT /api/apps/:id/hidden  { "hidden": true|false }  — remove from / restore to the homepage
+    if (match[2] === '/hidden') {
+      if (m !== 'PUT') throw new HttpError(405, 'Method not allowed');
+      const body = await readJson(req);
+      if (typeof body.hidden !== 'boolean') throw new HttpError(400, '"hidden" must be true or false');
+      entryFor(id).hidden = body.hidden;
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+    // PUT /api/apps/:id/pinned  { "pinned": true|false }  — show in the Pinned row at the top
+    if (match[2] === '/pinned') {
+      if (m !== 'PUT') throw new HttpError(405, 'Method not allowed');
+      const body = await readJson(req);
+      if (typeof body.pinned !== 'boolean') throw new HttpError(400, '"pinned" must be true or false');
+      const e = entryFor(id);
+      if (body.pinned) e.pinned = true; else delete e.pinned;
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+    // PUT /api/apps/:id  — replace your customisations (blank fields = use detected)
+    if (m === 'PUT') {
+      const clean = cleanEntry(await readJson(req));
+      const e = entryFor(id);
+      e.custom = pickStrings(clean, EDITABLE);
+      if (typeof clean.hidden === 'boolean') e.hidden = clean.hidden;
+      if (typeof clean.pinned === 'boolean') { if (clean.pinned) e.pinned = true; else delete e.pinned; }
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+    // DELETE /api/apps/:id  — forget everything about it. A container that still exists
+    // is re-detected fresh on the next scan, so this doubles as "reset to defaults".
+    if (m === 'DELETE') {
+      delete settings.apps[id];
+      cache.at = 0; // re-scan on next request so a still-present container is re-recorded
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+  }
+
+  if (rawPath === '/api/links' && m === 'POST') {
+    const entry = { id: crypto.randomUUID(), ...cleanEntry(await readJson(req), { requireName: true, requireUrl: true }) };
+    settings.links.push(entry);
+    await saveSettings();
+    return send(res, 201, entry);
+  }
+
+  // PUT /api/links/:id/pinned  { "pinned": true|false }
+  match = rawPath.match(/^\/api\/links\/([^/]+)\/pinned$/);
+  if (match && m === 'PUT') {
+    const l = settings.links.find((x) => x.id === decodeURIComponent(match[1]));
+    if (!l) throw new HttpError(404, 'Link not found');
+    const body = await readJson(req);
+    if (typeof body.pinned !== 'boolean') throw new HttpError(400, '"pinned" must be true or false');
+    if (body.pinned) l.pinned = true; else delete l.pinned;
+    await saveSettings();
+    return send(res, 200, { ok: true });
+  }
+
+  match = rawPath.match(/^\/api\/links\/([^/]+)$/);
+  if (match) {
+    const id = decodeURIComponent(match[1]);
+    const i = settings.links.findIndex((l) => l.id === id);
+    if (i === -1) throw new HttpError(404, 'Link not found');
+    if (m === 'PUT') {
+      settings.links[i] = { id, ...cleanEntry(await readJson(req), { requireName: true, requireUrl: true }) };
+      await saveSettings();
+      return send(res, 200, settings.links[i]);
+    }
+    if (m === 'DELETE') {
+      settings.links.splice(i, 1);
+      await saveSettings();
+      return send(res, 200, { ok: true });
+    }
+  }
+  throw new HttpError(404, 'Not found');
+}
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png',
+  '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
+};
+
+async function serveStatic(req, res, rawPath) {
+  let p;
+  try { p = decodeURIComponent(rawPath); } catch { throw new HttpError(400, 'Bad path'); }
+  if (p === '/') p = '/index.html';
+  if (p === '/login') p = '/login.html';
+  const file = path.normalize(path.join(PUBLIC_DIR, p));
+  if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Not found');
+  let data;
+  try { data = await fsp.readFile(file); } catch { throw new HttpError(404, 'Not found'); }
+  res.writeHead(200, {
+    'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+// Custom tile icons live in /config/icons; only exact generated file names are served.
+async function serveIcon(req, res, rawPath) {
+  const name = rawPath.slice('/icons/'.length);
+  if (!ICON_UPLOAD.test(`icons/${name}`)) throw new HttpError(404, 'Not found');
+  let data;
+  try { data = await fsp.readFile(path.join(CFG.configDir, 'icons', name)); } catch { throw new HttpError(404, 'Not found'); }
+  const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+  res.writeHead(200, { 'Content-Type': types[name.split('.').pop()], 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+// Uploaded background images live in /config/backgrounds; only exact generated file names are served.
+async function serveBackground(req, res, rawPath) {
+  const name = rawPath.slice('/backgrounds/'.length);
+  if (!BG_UPLOAD.test(`backgrounds/${name}`)) throw new HttpError(404, 'Not found');
+  let data;
+  try { data = await fsp.readFile(path.join(CFG.configDir, 'backgrounds', name)); } catch { throw new HttpError(404, 'Not found'); }
+  const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+  res.writeHead(200, {
+    'Content-Type': types[name.split('.').pop()],
+    'Cache-Control': 'public, max-age=31536000, immutable', // the file name is a hash of its contents
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(req.method === 'HEAD' ? undefined : data);
+}
+
+const server = http.createServer({ maxHeaderSize: 16384 }, async (req, res) => {
+  try {
+    const rawPath = new URL(req.url, 'http://localhost').pathname;
+    const ctx = sec.gate(req, res, rawPath);
+    if (!ctx) return; // already answered (blocked, login needed, rate limited ...)
+    if (rawPath.startsWith('/api/')) await handleApi(req, res, rawPath, ctx);
+    else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/backgrounds/')) await serveBackground(req, res, rawPath);
+    else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/icons/')) await serveIcon(req, res, rawPath);
+    else if (req.method === 'GET' || req.method === 'HEAD') await serveStatic(req, res, rawPath);
+    else throw new HttpError(405, 'Method not allowed');
+  } catch (e) {
+    const code = e.status || 500;
+    if (code === 500) console.error(e);
+    if (!res.headersSent) send(res, code, { error: e.message });
+  }
+});
+
+server.headersTimeout = 15000;
+server.requestTimeout = 120000;   // room for an 8 MB background upload on a slow link
+server.keepAliveTimeout = 5000;
+server.maxHeadersCount = 60;
+
+loadSettings();
+sec.init().then(() => server.listen(CFG.port, () => {
+  console.log(`security: ${JSON.stringify(sec.summary())}`);
+  console.log(`unraid-home listening on :${CFG.port} (docker: ${CFG.dockerHost}, config: ${SETTINGS_FILE})`);
+  getApps().then((c) => {
+    if (c.error) console.error(`Docker scan failed: ${c.error}`);
+    else console.log(`Found ${c.apps.length} containers`);
+  });
+  if (CFG.uptimeChecks) uptime.start();
+  if (npm.configured && CFG.npmAutoSync) {
+    console.log(`npm sync: automatic, every ${CFG.npmSyncMinutes} min, creates missing hosts only (${npm.displayUrl})`);
+    setTimeout(npmAutoSync, 20000).unref();
+    setInterval(npmAutoSync, CFG.npmSyncMinutes * 60 * 1000).unref();
+  }
+})).catch((e) => { console.error('Could not start the security layer:', e); process.exit(1); });
+
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); });
+}
