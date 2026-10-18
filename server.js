@@ -781,11 +781,13 @@ function readBody(req, max) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (tooBig) return; // keep reading (and discarding) so the browser still receives our 413 message
+      if (tooBig) return;
       if (size > max) {
         tooBig = true;
         chunks.length = 0;
         reject(new HttpError(413, `File too large (limit ${Math.round(max / 1048576)} MB)`));
+        // Give the 413 a moment to go out, then stop reading rather than accept an endless upload.
+        setTimeout(() => req.destroy(), 100).unref();
       } else chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
@@ -1059,6 +1061,8 @@ async function handleApi(req, res, rawPath, ctx) {
 
   // GET-style export lives above (it is a download). POST /api/import { settings: {...} } replaces everything, after backing up.
   if (rawPath === '/api/import' && m === 'POST') {
+    // Same content-type rule as readJson: a cross-site form post can't set this, so it can't reach here.
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) throw new HttpError(415, 'Content-Type must be application/json');
     const raw = await readBody(req, 4 * 1024 * 1024);
     let parsed;
     try { parsed = JSON.parse(raw.toString('utf8')); } catch { throw new HttpError(400, 'That file is not valid JSON'); }

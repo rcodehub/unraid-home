@@ -96,6 +96,10 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
     const h = req.headers;
     const trusted = S.trustProxy && peerPrivate;
     let ip = peer, viaProxy = false, country = '', secure = !!req.socket.encrypted;
+    // Proxy headers mean the request came through a tunnel / reverse proxy even when we don't trust their
+    // contents, so TRUST_PROXY=false must not turn internet traffic into "LAN" traffic. We fail closed:
+    // the request counts as remote, but the address and country stay unknown (so GEO_ALLOW will refuse it).
+    if (!trusted && (h['cf-connecting-ip'] || h['cf-ray'] || h['x-forwarded-for'] || h['x-forwarded-proto'] || h['x-real-ip'])) viaProxy = true;
     if (trusted) {
       const cf = normIp((h['cf-connecting-ip'] || '').trim());
       const xff = String(h['x-forwarded-for'] || '').split(',').map((s) => normIp(s.trim())).filter(Boolean).pop();
@@ -128,19 +132,47 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
   }, 60e3);
   prune.unref();
 
+  // Both tables are capped so a flood of addresses can't eat memory. Make room by dropping entries instead
+  // of refusing new ones: an entry that is never stored is an entry that is never rate limited or locked out.
+  function makeRoom(map, limit, inUse) {
+    if (map.size < limit) return;
+    let freed = 0;
+    for (const [k, v] of map) {           // Maps iterate oldest first
+      if (inUse && inUse(v)) continue;
+      map.delete(k);
+      if (++freed >= 256) break;
+    }
+    while (map.size >= limit) map.delete(map.keys().next().value); // everything is in use: drop the oldest
+  }
+
   function overRate(ip) {
     const now = Date.now();
     let h = hits.get(ip);
-    if (!h || h.reset < now) { h = { n: 0, reset: now + 60e3 }; if (hits.size < 50000) hits.set(ip, h); }
+    if (!h || h.reset < now) { h = { n: 0, reset: now + 60e3 }; makeRoom(hits, 50000, (v) => v.reset > now); hits.set(ip, h); }
     return ++h.n > S.rateLimit;
   }
 
-  const lockedFor = (ip) => { const f = fails.get(ip); return f && f.lockUntil > Date.now() ? f.lockUntil - Date.now() : 0; };
+  // One address at a time for IPv4; for IPv6 the whole /64, because a single visitor is usually handed one
+  // and an attacker with a /64 could otherwise use a fresh address for every guess.
+  function failKey(ip) {
+    if (!net.isIPv6(ip)) return ip;
+    const full = ip.includes('::') ? (() => {
+      const [a, b] = ip.split('::');
+      const l = a ? a.split(':') : [], r = b ? b.split(':') : [];
+      return [...l, ...Array(Math.max(0, 8 - l.length - r.length)).fill('0'), ...r];
+    })() : ip.split(':');
+    return full.length >= 4 ? `${full.slice(0, 4).map((g) => (g || '0').toLowerCase()).join(':')}::/64` : ip;
+  }
 
-  function recordFail(ip) {
+  const lockedFor = (ip) => { const f = fails.get(failKey(ip)); return f && f.lockUntil > Date.now() ? f.lockUntil - Date.now() : 0; };
+  const failEntry = (ip) => fails.get(failKey(ip));
+  const clearFails = (ip) => fails.delete(failKey(ip));
+
+  function recordFail(rawIp) {
     const now = Date.now();
+    const ip = failKey(rawIp);
     let f = fails.get(ip);
-    if (!f) { f = { times: [], lockUntil: 0, strikes: 0 }; if (fails.size < 20000) fails.set(ip, f); }
+    if (!f) { f = { times: [], lockUntil: 0, strikes: 0 }; makeRoom(fails, 20000, (v) => v.lockUntil > now || v.times.length); fails.set(ip, f); }
     f.last = now;
     f.times = f.times.filter((t) => now - t < S.failWindowMs);
     f.times.push(now);
@@ -194,6 +226,7 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
   }
 
   async function init() {
+    if (!S.trustProxy) warn('TRUST_PROXY is off: proxy headers are ignored, so tunnel traffic is treated as remote with an unknown country. GEO_ALLOW will refuse it and lockouts count per proxy, not per visitor.');
     if (!S.authOn) { warn('AUTH is off: anyone who can reach this page can see and change everything.'); return; }
     try { secret = Buffer.from((await fsp.readFile(keyFile, 'utf8')).trim(), 'base64'); } catch { secret = null; }
     if (!secret || secret.length < 32) {
@@ -385,6 +418,8 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
       const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
       if (!S.allowedHosts.has(host)) { log(`rejected Host "${host.slice(0, 80)}" from ${ci.ip}`); plain(res, 421, 'Misdirected request'); return null; }
     }
+    // /api/health stays readable from anywhere (monitoring, the container's own health check) but is still
+    // counted against the per-address request limit, so it can't be used as an unmetered endpoint.
     if (rawPath !== '/api/health') {
       if (!geoAllowed(ci)) {
         log(`blocked ${ci.ip} (${ci.country}) by geo filter`);
@@ -392,8 +427,8 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
         if (nowMs - (geoSeen.get(k) || 0) > 10 * 60e3) { geoSeen.set(k, nowMs); if (geoSeen.size > 5000) geoSeen.clear(); note('geo_blocked', ci, `Country ${ci.country} is not allowed`); }
         plain(res, 403, 'Forbidden'); return null;
       }
-      if (overRate(ci.ip)) { plain(res, 429, 'Too many requests', { 'Retry-After': '60' }); return null; }
     }
+    if (overRate(ci.ip)) { plain(res, 429, 'Too many requests', { 'Retry-After': '60' }); return null; }
 
     const write = !['GET', 'HEAD'].includes(req.method);
     if (write) {
@@ -484,7 +519,7 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
       const wait = lockedFor(ip);
       const now = Date.now();
       if (wait) {
-        const f = fails.get(ip);
+        const f = failEntry(ip);
         const since = now - (f.lastTry || 0);
         if (!S.lockAllowsPassword) {
           res.setHeader('Retry-After', String(Math.ceil(wait / 1000)));
@@ -531,7 +566,7 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
         throw new HttpError(401, wait ? `Wrong ${what}. This address is still locked out; only the correct password gets in.` : `Wrong ${what}`);
       }
       if (wait) log(`${ip} signed in with the correct credentials during a lockout; lockout cleared`);
-      fails.delete(ip);
+      clearFails(ip);
       const t = issue();
       setCookie(res, ctx.ci, t.token, t.maxAge);
       log(`login from ${ip}${ctx.ci.remote ? ` (${ctx.ci.country})` : ''}`);

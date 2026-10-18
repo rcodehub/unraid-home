@@ -138,6 +138,8 @@ test('login is required, wrong password rejected, lockout, correct password work
 
 test('authenticator: set up with the password, then password OR a code signs in', async () => {
   const c = client(base('tfa'));
+  // the login page says to fill in one field or the other
+  assert.match((await client(base('tfa'))('GET', '/login')).text, /id="login-hint"[\s\S]*?not both/);
   assert.equal((await c('POST', '/api/login', { password: PW })).status, 200);
   const setup = (await c('POST', '/api/2fa/setup', {})).json;
   const secret = totp.b32decode(setup.secret);
@@ -156,6 +158,36 @@ test('authenticator: set up with the password, then password OR a code signs in'
   assert.equal((await client(base('tfa'))('POST', '/api/login', { code: en.json.recovery[0] })).status, 401);
   // nothing at all is refused
   assert.equal((await client(base('tfa'))('POST', '/api/login', {})).status, 400);
+});
+
+test('TRUST_PROXY=off still treats proxied traffic as remote (fails closed)', async () => {
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18632', CONFIG_DIR: path.join(tmp, 'noproxy'), TRUST_PROXY: 'false' });
+  await waitFor('http://127.0.0.1:18632/api/health');
+  const c = client('http://127.0.0.1:18632');
+  // straight from the LAN: editable
+  assert.equal((await c('GET', '/api/home')).json.remote, false);
+  assert.equal((await c('PUT', '/api/settings', { title: 'LAN edit' })).status, 200);
+  // the same address, but the request carries proxy headers: remote, so read-only and a slim payload
+  const viaProxy = { 'X-Forwarded-For': '203.0.113.9' };
+  const home = (await c('GET', '/api/home', undefined, viaProxy)).json;
+  assert.equal(home.remote, true);
+  assert.equal(home.stats, null);
+  assert.equal(home.hostIp, '');
+  assert.equal((await c('PUT', '/api/settings', { title: 'remote edit' }, viaProxy)).status, 403);
+});
+
+test('a flood of IPv6 addresses in one /64 cannot dodge the lockout', async () => {
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PASSWORD: PW, PORT: '18633', CONFIG_DIR: path.join(tmp, 'v6'), LOGIN_MAX_ATTEMPTS: '3' });
+  await waitFor('http://127.0.0.1:18633/api/health');
+  const c = client('http://127.0.0.1:18633');
+  const addr = (n) => ({ 'X-Forwarded-For': `2001:db8:abcd:1234::${n.toString(16)}` });
+  for (let i = 1; i <= 4; i++) await c('POST', '/api/login', { password: 'wrong-wrong-wrong' }, addr(i));
+  // a fresh address in the same /64 is already locked out
+  const locked = await c('POST', '/api/login', { code: '123456' }, addr(99));
+  assert.equal(locked.status, 429);
+  // a different /64 is unaffected
+  const other = await c('POST', '/api/login', { password: 'wrong-wrong-wrong' }, { 'X-Forwarded-For': '2001:db8:abcd:9999::5' });
+  assert.equal(other.status, 401);
 });
 
 test('settings file in /config fills in options (and wins over container variables)', async () => {

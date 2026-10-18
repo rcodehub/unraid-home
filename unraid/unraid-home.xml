@@ -21,7 +21,8 @@
   <Date>2026-10-18</Date>
   <Changes>
 ### 2026-10-18
-- Version 1.0.0: first stable release.
+- 1.0.1: security review fixes (proxy-header handling, lockout limits). Socket-proxy setup documented.
+- 1.0.0: first stable release.
   </Changes>
   <Config Name="WebUI Port" Target="8080" Default="8484" Mode="tcp" Description="Port the homepage is served on" Type="Port" Display="always" Required="true" Mask="false">8484</Config>
   <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="ro" Description="Used to discover containers (and, only if you turn on Container controls, to start/stop/restart them). Note: the read-only flag does not limit what the Docker API allows." Type="Path" Display="advanced" Required="true" Mask="false">/var/run/docker.sock</Config>

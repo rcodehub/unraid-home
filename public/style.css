@@ -472,6 +472,10 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .npm-new .npm-badge { color: var(--accent); border-color: var(--accent); }
 .npm-differs .npm-badge, .npm-duplicate .npm-badge { color: #e8590c; border-color: #e8590c; }
 .login-card label[hidden] { display: none; }
+.login-hint { margin: -4px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.login-hint[hidden] { display: none; }
+.login-card input.dim { opacity: 0.55; }
+.login-card input.dim:focus { opacity: 1; }
 
 /* Security panel (Edit mode) */
 .sec-box { gap: 10px; }

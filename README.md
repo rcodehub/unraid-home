@@ -195,7 +195,7 @@ Set one or more of `NOTIFY_NTFY_URL`, `NOTIFY_GOTIFY_URL` + `NOTIFY_GOTIFY_TOKEN
 **Email**: set `NOTIFY_SMTP_HOST`, `NOTIFY_EMAIL_TO` (one or more addresses, comma-separated), and normally `NOTIFY_SMTP_USER` / `NOTIFY_SMTP_PASSWORD` and `NOTIFY_EMAIL_FROM`. `NOTIFY_SMTP_PORT` defaults to 587 with STARTTLS; use 465 for implicit TLS, or `NOTIFY_SMTP_SECURITY=none` for a plain local relay on port 25. **Gmail requires an app-specific password.** Gmail won't accept your normal Google password for this. Turn on 2-Step Verification for the account, then create an app password at [myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords) (Google Account → Security → 2-Step Verification → App passwords), and use that 16-character password as `NOTIFY_SMTP_PASSWORD`. Settings: `NOTIFY_SMTP_HOST=smtp.gmail.com`, `NOTIFY_SMTP_PORT=587`, `NOTIFY_SMTP_USER=you@gmail.com`, `NOTIFY_EMAIL_TO=you@gmail.com`. If you see "Gmail refused the login" when you send a test alert, it's this. Other providers with 2-step verification (Outlook/Microsoft 365, Yahoo, iCloud) have the same requirement; your provider's help page calls it an "app password". Google Workspace accounts may also need an admin to allow app passwords. `NOTIFY_SMTP_INSECURE_TLS=true` accepts a self-signed server certificate. The password is kept in the container's settings.
 
 ### Activity log and two-factor
-Edit mode shows recent sign-ins, failures, lockouts and changes (stored in `/config/events.jsonl`, last 500). Under **Security** you can set up an **authenticator app** (scan the QR code, confirm with your password); you get 8 one-time recovery codes. Once it's set up, the login page accepts either the password **or** a code from the app (or a recovery code) on its own. A code alone is easier to guess than a password, so wrong codes count toward the lockout and an address that is locked out can't use a code at all. Because the password still works by itself, this is a convenience, not an extra barrier; the authenticator is there for convenience, e.g. signing in from a phone without typing the password. If you lose both the app and the codes, delete `/config/totp.json` and restart the container.
+Edit mode shows recent sign-ins, failures, lockouts and changes (stored in `/config/events.jsonl`, last 500). Under **Security** you can set up an **authenticator app** (scan the QR code, confirm with your password); you get 8 one-time recovery codes. Once it's set up, the login page accepts either the password **or** a code from the app (or a recovery code) on its own. The page says so, and it only ever sends one of the two: typing in one box clears the other, so you can't accidentally fill in both (the server would use the password and ignore the code). A code alone is easier to guess than a password, so wrong codes count toward the lockout and an address that is locked out can't use a code at all. Because the password still works by itself, this is a convenience, not an extra barrier; the authenticator is there for convenience, e.g. signing in from a phone without typing the password. If you lose both the app and the codes, delete `/config/totp.json` and restart the container.
 
 ### Status, updates and stats
 - A coloured dot on a tile shows whether its **Remote URL** answers over the internet (checked every `UPTIME_MINUTES`, default 5; a single miss is held back so blips don't alert). A red/amber mark shows an unhealthy container. Turn off with `UPTIME_CHECKS=false`.
@@ -274,7 +274,7 @@ The page has a login and a set of hardening measures that apply whether or not y
 - **Password** — set the `PASSWORD` variable (12+ characters), or leave it blank: on first start a random password is generated and printed **once** in the container log (Unraid: Docker tab → unraid-home → Logs). It is stored in `/config/auth.json` as a salted **scrypt hash**, never as readable text or a reversible encryption (there's nothing to decrypt, so there's no key to steal). The file is mode 600. Lost it? Delete `auth.json`, restart, and a new one is generated. Set `PASSWORD` and it takes over (and can't be changed from the page).
 - **Change password** — in Edit mode, from your home network. Changing it signs every other device out.
 - **Sessions** — signed, HttpOnly, SameSite=Strict cookies (Secure when you're on https). They last `SESSION_HOURS` (default 24, extended while you use the page) and never longer than `MAX_SESSION_DAYS` (default 7). The signing key is generated into `/config/session.key`.
-- **Brute-force protection** — `LOGIN_MAX_ATTEMPTS` (5) wrong passwords within `LOGIN_WINDOW_MINUTES` (15) lock that address out for `LOGIN_LOCKOUT_MINUTES` (15); each repeat doubles the lockout, up to a day. The correct password still works while an address is locked out (and clears the lockout), but a locked-out address may only try once every 10 seconds, so guessing isn't any faster. Set `LOCKOUT_ALLOWS_PASSWORD=false` for a hard lockout that refuses even the right password until it ends. If many different addresses are guessing at once, logins are throttled for everyone to one attempt every couple of seconds. All requests are also rate limited per address (`RATE_LIMIT_PER_MIN`, 600). Failures and lockouts appear in the container log.
+- **Brute-force protection** — `LOGIN_MAX_ATTEMPTS` (5) wrong passwords within `LOGIN_WINDOW_MINUTES` (15) lock that address out for `LOGIN_LOCKOUT_MINUTES` (15); each repeat doubles the lockout, up to a day. The correct password still works while an address is locked out (and clears the lockout), but a locked-out address may only try once every 10 seconds, so guessing isn't any faster. Set `LOCKOUT_ALLOWS_PASSWORD=false` for a hard lockout that refuses even the right password until it ends. If many different addresses are guessing at once, logins are throttled for everyone to one attempt every couple of seconds. All requests are also rate limited per address (`RATE_LIMIT_PER_MIN`, 600), `/api/health` included. Lockouts count per IPv4 address and per IPv6 **/64**, so an attacker who has a whole IPv6 block can't use a fresh address for each guess. Failures and lockouts appear in the container log.
 - **`TRUSTED_NETS`** — optional list of LAN addresses/CIDRs (e.g. `192.168.1.0/24`) that skip the login. It never applies to traffic that arrived through a tunnel or reverse proxy, even though that traffic comes from a private address.
 - **`AUTH=off`** — turns the login off. Only do that if something else already protects the page.
 
@@ -300,6 +300,41 @@ It only **lists and creates**. A host name that already exists in NPM is never e
 
 Remember each hostname still needs the tunnel route (a wildcard `*.example.com` route to NPM's HTTP port covers them all) and, ideally, a Cloudflare Access policy. `dev/mock-npm.js` is a fake NPM for trying this out without touching the real one.
 
+### Docker socket proxy (optional, recommended if you expose the page)
+
+Mounting `/var/run/docker.sock` is the single biggest privilege this container has. The Docker API is the host's control plane — anything that can talk to it can start a container with the whole filesystem mounted, so socket access is effectively root on the server. The `:ro` flag on the mount does **not** help: it makes the socket *file* read-only, and Docker ignores it for API calls.
+
+A socket proxy is a tiny container that sits in front of the socket and only passes through the calls you allow. This app then talks to the proxy over the network instead of touching the socket, and the proxy refuses everything else — so even a flaw in this app (or in anything that could reach it) can't do more than list containers.
+
+**What this app actually calls**, so you know what to allow:
+
+| Call | When | Needs |
+|---|---|---|
+| `GET /containers/json?all=1` | every scan | `CONTAINERS=1` |
+| `POST /containers/<id>/start` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_START=1` |
+| `POST /containers/<id>/stop` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_STOP=1` |
+| `POST /containers/<id>/restart` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_RESTARTS=1` |
+
+Nothing else. No images, no exec, no volumes, no `/info`, no events.
+
+**Set it up on Unraid**
+
+1. **Add the proxy.** Apps → search **docker-socket-proxy** → install the *Tecnativa* one ([tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy)). If you'd rather add it by hand: Docker → Add Container, Repository `tecnativa/docker-socket-proxy`, Network `bridge`.
+2. **Give it the socket and nothing else.** Path: `/var/run/docker.sock` → `/var/run/docker.sock`, mode `ro`.
+3. **Set its variables.** Every one of them defaults to off, so you only turn on what you need:
+   - `CONTAINERS` = `1`
+   - Leave `POST` at `0` unless you want the start/stop/restart buttons. If you do want them, set `POST=1`, `ALLOW_START=1`, `ALLOW_STOP=1`, `ALLOW_RESTARTS=1`.
+   - Leave everything else (`IMAGES`, `NETWORKS`, `VOLUMES`, `EXEC`, `INFO`, `SERVICES`, `TASKS`, `SWARM`, `NODES`, `PLUGINS`, `SYSTEM`, `AUTH`, `SECRETS`, `CONFIGS`, `DISTRIBUTION`, `SESSION`, `BUILD`, `COMMIT`) at `0`.
+4. **Don't publish its port.** The proxy listens on 2375 inside the container. Delete the port mapping, or map it to `127.0.0.1` only. Anything that can reach port 2375 gets whatever you allowed above, with no password — the proxy has no authentication of its own, so an exposed 2375 is worse than the socket mount you were trying to avoid.
+5. **Point this app at it.** On the unraid-home container:
+   - **Remove** the `/var/run/docker.sock` path mapping entirely.
+   - Set `DOCKER_HOST` = `tcp://docker-socket-proxy:2375` (use the proxy container's name; if name resolution doesn't work on your network, use `tcp://192.168.5.105:2375` with your server's IP and publish the port to that interface only).
+6. **Restart both** and check unraid-home's log. You want `Found N containers`. If you see `Docker API 403` the proxy is refusing a call — turn on the matching variable from the table above. A 403 or 405 on a start/stop also shows up in the page as a hint.
+
+**If you use a custom Docker network** for the two containers, they can reach each other by container name and the proxy's port never needs publishing at all. That is the tidiest setup.
+
+**Trade-off:** the proxy is one more container to keep updated, and if it stops, the homepage shows no tiles (it degrades to an error message, it doesn't crash). The direct socket mount is simpler and is fine for a LAN-only page. Use the proxy if the page is reachable from the internet, or if you're uneasy about handing one more container root-equivalent access.
+
 ### What else is hardened
 
 - **Response headers** on everything: a strict Content-Security-Policy (scripts only from the app itself, no framing, no plugins), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, Cross-Origin-Opener/Resource-Policy, a locked-down Permissions-Policy, `X-Robots-Tag: noindex`, and HSTS when you're on https.
@@ -308,6 +343,7 @@ Remember each hostname still needs the tunnel route (a wildcard `*.example.com` 
 - **Connection limits**: header size and timeouts are capped, request bodies and uploads are size-limited (uploads are checked by their real file signature), and only generated file names can be read from `/config/backgrounds`.
 - **Container**: the Unraid template adds `--security-opt=no-new-privileges`. If you want a read-only root filesystem too, add `--read-only --tmpfs /tmp` to Extra Parameters (the app only writes to `/config`).
 - **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). By default this app only calls `GET /containers/json`; with `DOCKER_CONTROLS=true` it also calls start / stop / restart. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
+- **Keep `/config` private.** It holds the password hash, the session signing key and the encrypted 2FA secret, all mode 600, and it is also where the optional `server-home.env` settings file is read from. Anyone who can **write** into that folder can turn the login off, so don't put the appdata share on an SMB/NFS export that allows guest or public writes. Unraid's default `appdata` share (export off, or private) is fine.
 - **Don't** forward a router port straight to this app; use the tunnel. If you do, the app treats traffic from public addresses as remote (Remote URLs only, no edits), but you lose Cloudflare's protections.
 - Keep the image updated; the build runs on every push, and Unraid's Docker tab shows when an update is ready.
 
@@ -339,7 +375,7 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `TRUSTED_NETS` | *(blank)* | LAN ranges that skip the login, e.g. `192.168.1.0/24` |
 | `GEO_ALLOW` / `GEO_BLOCK` | *(blank)* | Country codes, comma-separated (needs Cloudflare) |
 | `ALLOWED_HOSTS` | *(blank)* | Host names the page may be opened by |
-| `TRUST_PROXY` | `true` | Believe `CF-Connecting-IP` / `X-Forwarded-*` from private addresses |
+| `TRUST_PROXY` | `true` | Believe `CF-Connecting-IP` / `X-Forwarded-*` from private addresses. Turning it **off** doesn't make proxied traffic local: it still counts as remote, but with an unknown address and country (so `GEO_ALLOW` refuses it). Leave it on if you use a tunnel or proxy |
 | `SESSION_HOURS` / `MAX_SESSION_DAYS` | `24` / `7` | Session lifetime |
 | `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_MINUTES` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` / `15` | Brute-force limits |
 | `LOCKOUT_ALLOWS_PASSWORD` | `true` | `false` = a locked-out address can't sign in at all until it ends |
@@ -391,3 +427,19 @@ What lives where: **container variables** hold secrets and connections (above). 
 - **Status dot red for an app that works:** the dot tests the *Remote URL* from this container; check the tunnel route, DNS and NPM host for that name.
 - **Page keeps jumping in Edit mode:** make sure you're on the latest image (automatic refresh is off while editing).
 - **Container log:** Docker tab → unraid-home → Logs shows failed logins, lockouts, NPM/Cloudflare changes and any settings warnings.
+
+## Developing on a PC
+
+Needs Node 18+. `npm test` runs the test suite. In one terminal `npm run mock` (fake Docker with sample Unraid containers), in another `npm run dev`, then open http://localhost:8080. On Windows, run these under WSL since the mock uses a unix socket.
+
+## Publishing to Docker Hub (optional)
+
+The workflow always publishes to GitHub's registry (ghcr.io). To also publish the same image to [Docker Hub](https://hub.docker.com) (`docker.io/<you>/unraid-home`):
+
+1. Create a Docker Hub account and, under *Account settings → Personal access tokens*, a token with **Read & Write** access.
+2. In your GitHub repository go to *Settings → Secrets and variables → Actions → New repository secret* and add `DOCKERHUB_USERNAME` (your Docker Hub user name) and `DOCKERHUB_TOKEN` (the token).
+3. Push to `main` (or a `v*` tag). The workflow detects the secrets and pushes `latest`, the commit and version tags to both registries. Without the secrets it only publishes to ghcr.io, as before.
+4. Docker Hub creates the repository on the first push and makes it **public** by default; check it under *Repositories*. Optionally paste the README into the repository's description.
+5. In the Unraid template use `<you>/unraid-home:latest` as the Repository (no `ghcr.io/` prefix). Docker Hub is Unraid's default registry, so it also shows up in Unraid's search. To list the app in Unraid's Community Apps store, submit the template through the [Community Applications process](https://forums.unraid.net/topic/38582-plug-in-community-applications/) (an Unraid forum account and a template repository are required).
+
+Note: anonymous Docker Hub pulls are rate limited, which doesn't matter for a single server; ghcr.io has no such limit.

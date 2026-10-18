@@ -24,6 +24,7 @@
       <label id="code-row" hidden>Or an authentication code (instead of the password)
         <input id="code" name="code" type="text" inputmode="text" autocomplete="one-time-code" maxlength="40" spellcheck="false" placeholder="6-digit code or recovery code">
       </label>
+      <p id="login-hint" class="login-hint" hidden>Fill in <strong>one</strong> of the two, not both: either your password or a code from your authenticator app. Typing in one clears the other.</p>
       <p id="login-error" class="error" role="alert" hidden></p>
       <button id="login-btn" type="submit" class="btn primary">Sign in</button>
     </form>
