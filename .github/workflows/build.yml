@@ -40,11 +40,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Optional: also publish to Docker Hub when these two repository secrets exist
+      # (Settings > Secrets and variables > Actions): DOCKERHUB_USERNAME and DOCKERHUB_TOKEN.
+      - name: Docker Hub (optional)
+        id: dh
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          if [ -n "$DH_USER" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "IMAGES<<EOF" >> "$GITHUB_ENV"
+            echo "${IMAGE}" >> "$GITHUB_ENV"
+            echo "${DH_USER,,}/unraid-home" >> "$GITHUB_ENV"
+            echo "EOF" >> "$GITHUB_ENV"
+          else
+            echo "IMAGES=${IMAGE}" >> "$GITHUB_ENV"
+          fi
+
+      - if: steps.dh.outputs.enabled == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       # main -> :latest and :<commit>; a tag like v1.2.0 -> :1.2.0, :1.2 and :latest
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ env.IMAGES }}
           tags: |
             type=raw,value=latest
             type=sha,format=long,prefix=
