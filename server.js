@@ -52,6 +52,10 @@ const CFG = {
   cfApiBase: env('CLOUDFLARE_API_BASE', ''),
   npmSyncMinutes: Math.max(1, parseInt(env('NPM_SYNC_MINUTES', '10'), 10) || 10),
   dockerControls: bool('DOCKER_CONTROLS', false),   // start / stop / restart buttons (needs write access to the Docker API)
+  analytics: bool('ANALYTICS', true),               // visitor + security history in /config/analytics
+  analyticsDays: parseInt(env('ANALYTICS_DAYS', '365'), 10) || 365,      // how long the small daily rollup is kept
+  analyticsRawDays: parseInt(env('ANALYTICS_RAW_DAYS', '30'), 10) || 30, // how long the full per-event log is kept
+  analyticsIpMode: /^(full|masked|none)$/i.test(env('ANALYTICS_IP_MODE', 'full')) ? env('ANALYTICS_IP_MODE', 'full').toLowerCase() : 'full',
   uptimeChecks: bool('UPTIME_CHECKS', true),        // check each tile's remote address every few minutes
   uptimeMinutes: Math.max(1, parseInt(env('UPTIME_MINUTES', '5'), 10) || 5),
   showStats: bool('SHOW_STATS', true),               // CPU / memory / disks strip at the top
@@ -62,7 +66,10 @@ const CFG = {
 };
 const { summarize } = require('./summaries');
 const events = require('./events')({ configDir: CFG.configDir });
-const sec = require('./security')({ configDir: CFG.configDir, readOnly: CFG.readOnly, events });
+const analytics = require('./analytics')({
+  configDir: CFG.configDir, enabled: CFG.analytics, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays, ipMode: CFG.analyticsIpMode,
+});
+const sec = require('./security')({ configDir: CFG.configDir, readOnly: CFG.readOnly, events, analytics });
 const updates = require('./updates')({ file: CFG.updateFile });
 const statsMod = require('./stats');
 const stats = statsMod({
@@ -568,6 +575,9 @@ async function buildPayload(ctx) {
     monitor: remote ? null : { uptime: CFG.uptimeChecks, minutes: CFG.uptimeMinutes, updatesFile: updates.available(), items: uptime.all().map((x) => ({ ...x, name: (list.find((a) => a.id === x.id) || links.find((l) => l.id === x.id) || {}).name || x.id })) },
     notify: remote ? null : { channels: notify.channels(), catalog: notify.catalog.map((c) => ({ id: c.id, label: c.label })), chosen: notify.chosen() },
     dockerControls: !remote && CFG.dockerControls && !!ctx && ctx.canEdit,
+    // Remote gets only the on/off flag, so opening an app from the remote view is still counted; the
+    // dashboard itself (and its settings) stay on the LAN.
+    analytics: remote ? { enabled: CFG.analytics } : { enabled: CFG.analytics, ipMode: CFG.analyticsIpMode, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays },
     cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
     npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, remote, auth: ctx ? sec.status(ctx) : { enabled: false },
@@ -576,6 +586,38 @@ async function buildPayload(ctx) {
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
     themes: settings.themes, theme: settings.theme, mode: settings.mode,
   };
+}
+
+/* ------------------------------------------------------- Connection status (NPM + Cloudflare) */
+
+// Each check is a real call to someone else's API, so results are cached for a minute and the two run
+// side by side. A failure is a normal answer here ({ ok: false, error }), not an error response.
+const connCache = { at: 0, running: null, data: null };
+
+async function checkOne(name, mod) {
+  if (!mod.configured) return { configured: false, ok: false, error: '' };
+  const t0 = Date.now();
+  try {
+    const r = await mod.check();
+    return { configured: true, ok: true, error: '', ms: Date.now() - t0, ...r };
+  } catch (e) {
+    console.warn(`${name} check failed: ${e.message}`);
+    return { configured: true, ok: false, ms: Date.now() - t0, error: e.message };
+  }
+}
+
+function connectionStatus(fresh = false) {
+  const now = Date.now();
+  if (!fresh && connCache.data && now - connCache.at < 60e3) return Promise.resolve(connCache.data);
+  if (connCache.running) return connCache.running;
+  connCache.running = (async () => {
+    const [npmR, cfR] = await Promise.all([checkOne('npm', npm), checkOne('cloudflare', cf)]);
+    connCache.data = { checkedAt: new Date().toISOString(), npm: npmR, cloudflare: cfR };
+    connCache.at = Date.now();
+    connCache.running = null;
+    return connCache.data;
+  })();
+  return connCache.running;
 }
 
 /* ------------------------------------------------------------------ Uptime of remote addresses */
@@ -591,7 +633,18 @@ function uptimeTargets() {
   }
   return out;
 }
-const uptime = require('./uptime')({ targets: uptimeTargets, events, minutes: CFG.uptimeMinutes });
+const uptime = require('./uptime')({
+  targets: uptimeTargets,
+  events,
+  minutes: CFG.uptimeMinutes,
+  // Each check moves that app's availability counters; a change of state is also logged, so the
+  // dashboard can show both "99.2% over 30 days" and when the outages were.
+  onCheck: (t, up, was) => {
+    analytics.check(t.id, t.name, up);
+    if (was && was !== 'down' && !up) analytics.record({ kind: 'uptime_down', detail: t.id, appName: t.name });
+    if (was === 'down' && up) analytics.record({ kind: 'uptime_up', detail: t.id, appName: t.name });
+  },
+});
 
 /* ------------------------------------------------------------------ Nginx Proxy Manager sync */
 
@@ -835,6 +888,35 @@ async function handleApi(req, res, rawPath, ctx) {
     return send(res, 200, { events: events.recent(150) });
   }
 
+  // GET /api/connections — can we actually reach Nginx Proxy Manager and Cloudflare right now?
+  // Checked at most once a minute (each one is a real API call), or straight away with ?fresh=1.
+  if (rawPath === '/api/connections' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'Connection checks only run from your home network');
+    const fresh = new URL(req.url, 'http://localhost').searchParams.get('fresh') === '1';
+    return send(res, 200, await connectionStatus(fresh));
+  }
+
+  // GET /api/analytics?days=30 — visitor and security history for the dashboard (your home network only).
+  // GET /api/analytics/export?days=30 — the same history as a CSV download, one row per day.
+  if (rawPath === '/api/analytics' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'The visitor history is only shown from your home network');
+    if (!CFG.analytics) return send(res, 200, { enabled: false });
+    const days = Number(new URL(req.url, 'http://localhost').searchParams.get('days')) || 30;
+    await analytics.flush(); // so what the dashboard shows is also what is on disk
+    const out = analytics.summary(days);
+    out.recent = await analytics.recent(120, ['login_fail', 'lockout', 'blocked_geo', 'blocked_host', 'blocked_rate', 'blocked_origin', 'blocked_edit']);
+    return send(res, 200, out);
+  }
+  if (rawPath === '/api/analytics/export' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'The visitor history is only shown from your home network');
+    if (!CFG.analytics) throw new HttpError(400, 'Visitor history is turned off (ANALYTICS=false)');
+    const days = Number(new URL(req.url, 'http://localhost').searchParams.get('days')) || 90;
+    const cols = ['day', 'visits', 'uniq', 'lan', 'remote', 'opened', 'loginOk', 'loginFail', 'lockout', 'blocked', 'probes'];
+    const body = [cols.join(','), ...analytics.summary(days).series.map((r) => cols.map((c) => r[c]).join(','))].join('\n');
+    res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="server-home-visitors.csv"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(`${body}\n`);
+  }
+
   // GET /api/export — your whole settings.json as a download (no passwords or keys are in it)
   if (rawPath === '/api/export' && m === 'GET') {
     if (!ctx.canEdit) throw new HttpError(403, 'Export is only available from your home network');
@@ -845,8 +927,22 @@ async function handleApi(req, res, rawPath, ctx) {
   }
 
   if (m === 'GET') throw new HttpError(404, 'Not found');
+
+  // POST /api/click { "id": "sonarr" } — the page says someone opened a tile. Sits above the edit gate on
+  // purpose: anyone signed in may open an app, including over the internet, and nothing is changed here.
+  if (rawPath === '/api/click' && m === 'POST') {
+    if (CFG.analytics) {
+      const b = await readJson(req);
+      const id = typeof b.id === 'string' ? b.id.slice(0, 80) : '';
+      if (id) analytics.record({ kind: 'app_open', ip: ctx.ip, country: ctx.ci.country, remote: ctx.remote, detail: id });
+    }
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+
   if (!ctx.canEdit) {
     if (ctx.remote && !CFG.readOnly) sec.note('edit_blocked', ctx.ci, `${m} ${rawPath}`);
+    sec.track('blocked_edit', ctx.ci, { detail: `${m} ${rawPath}`, path: rawPath });
     throw new HttpError(403, CFG.readOnly ? 'Editing is disabled (READ_ONLY=true)' : 'Editing is only allowed from your home network (REMOTE_READ_ONLY)');
   }
   loadSettings(); // pick up any hand edits before changing anything
@@ -866,6 +962,7 @@ async function handleApi(req, res, rawPath, ctx) {
     try {
       const r = await dockerRequest(`/containers/${encodeURIComponent(target.id)}/${action}${action === 'start' ? '' : '?t=15'}`, 'POST', 45000);
       events.add({ type: 'container_action', ip: ctx.ip, detail: `${name}: ${action}${r.status === 304 ? ' (nothing to do)' : ''}` });
+      sec.track('container_action', ctx.ci, { detail: `${name}: ${action}` });
       console.log(`docker: ${action} ${name} from ${ctx.ip}${r.status === 304 ? ' (already in that state)' : ''}`);
       cache.at = 0;
       await getApps().catch(() => {});
@@ -1291,15 +1388,40 @@ const MIME = {
   '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json',
 };
 
-async function serveStatic(req, res, rawPath) {
+/*
+ * A request for a path this app doesn't have. Nearly always a scanner trying /wp-login.php, /.env,
+ * /.git/config and friends, which is worth knowing about; a few paths that browsers and apps ask for by
+ * habit are ignored so the list stays signal rather than noise.
+ */
+const BORING_404 = new Set(['/favicon.ico', '/apple-touch-icon.png', '/apple-touch-icon-precomposed.png', '/robots.txt', '/browserconfig.xml', '/sitemap.xml']);
+const BORING_404_PREFIX = ['/icons/', '/backgrounds/', '/pwa/', '/.well-known/'];
+
+function probed(req, ctx, p) {
+  if (!ctx || BORING_404.has(p) || BORING_404_PREFIX.some((x) => p.startsWith(x))) return;
+  analytics.record({
+    kind: 'probe', ip: ctx.ip, country: ctx.ci.country, remote: ctx.remote,
+    agent: req.headers['user-agent'], path: p,
+  });
+}
+
+async function serveStatic(req, res, rawPath, ctx) {
   let p;
   try { p = decodeURIComponent(rawPath); } catch { throw new HttpError(400, 'Bad path'); }
   if (p === '/') p = '/index.html';
   if (p === '/login') p = '/login.html';
+  // One "visit" per page load. Scripts, styles, icons and the page's own polling aren't counted, so the
+  // number means people opening the page rather than requests.
+  if (req.method === 'GET' && (p === '/index.html' || p === '/login.html') && ctx) {
+    analytics.record({
+      kind: 'visit', ip: ctx.ip, country: ctx.ci.country, remote: ctx.remote,
+      agent: req.headers['user-agent'], path: p === '/login.html' ? '/login' : '/',
+      detail: ctx.authed ? '' : 'not signed in',
+    });
+  }
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) throw new HttpError(404, 'Not found');
   let data;
-  try { data = await fsp.readFile(file); } catch { throw new HttpError(404, 'Not found'); }
+  try { data = await fsp.readFile(file); } catch { probed(req, ctx, p); throw new HttpError(404, 'Not found'); }
   res.writeHead(200, {
     'Content-Type': MIME[path.extname(file)] || 'application/octet-stream',
     'Cache-Control': 'no-cache',
@@ -1342,7 +1464,7 @@ const server = http.createServer({ maxHeaderSize: 16384 }, async (req, res) => {
     if (rawPath.startsWith('/api/')) await handleApi(req, res, rawPath, ctx);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/backgrounds/')) await serveBackground(req, res, rawPath);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/icons/')) await serveIcon(req, res, rawPath);
-    else if (req.method === 'GET' || req.method === 'HEAD') await serveStatic(req, res, rawPath);
+    else if (req.method === 'GET' || req.method === 'HEAD') await serveStatic(req, res, rawPath, ctx);
     else throw new HttpError(405, 'Method not allowed');
   } catch (e) {
     const code = e.status || 500;
@@ -1357,6 +1479,7 @@ server.keepAliveTimeout = 5000;
 server.maxHeadersCount = 60;
 
 loadSettings();
+analytics.start();
 sec.init().then(() => server.listen(CFG.port, () => {
   console.log(`security: ${JSON.stringify(sec.summary())}`);
   console.log(`unraid-home listening on :${CFG.port} (docker: ${CFG.dockerHost}, config: ${SETTINGS_FILE})`);
@@ -1373,5 +1496,5 @@ sec.init().then(() => server.listen(CFG.port, () => {
 })).catch((e) => { console.error('Could not start the security layer:', e); process.exit(1); });
 
 for (const sig of ['SIGTERM', 'SIGINT']) {
-  process.on(sig, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); });
+  process.on(sig, () => { analytics.stop(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); });
 }

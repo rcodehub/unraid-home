@@ -38,7 +38,7 @@ const CSP = [
   "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'",
 ].join('; ');
 
-module.exports = function createSecurity({ configDir, readOnly, events }) {
+module.exports = function createSecurity({ configDir, readOnly, events, analytics }) {
   const S = {
     authOn: !/^(0|false|off|no|none|disabled)$/i.test(env('AUTH', 'on')),
     trustProxy: bool('TRUST_PROXY', true),
@@ -55,7 +55,19 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
     geoBlock: new Set(list(env('GEO_BLOCK', '')).map((c) => c.toUpperCase())),
     allowedHosts: new Set(list(env('ALLOWED_HOSTS', '')).map((h) => h.toLowerCase())),
   };
-  const note = (type, ci, detail) => { if (events) events.add({ type, ip: ci.ip, country: ci.country, remote: ci.remote, detail }); };
+  // The activity log keeps the last few hundred events for the page; the analytics store keeps the long
+  // history behind the dashboard. Activity-log entries that matter for history are mirrored into it.
+  const TRACKED = {
+    login_ok: 'login_ok', login_fail: 'login_fail', lockout: 'lockout', logout: 'logout',
+    password_changed: 'password_changed', twofa_changed: 'twofa_changed',
+  };
+  const track = (kind, ci, extra = {}) => {
+    if (analytics) analytics.record({ kind, ip: ci.ip, country: ci.country, remote: ci.remote, ...extra });
+  };
+  const note = (type, ci, detail, extra) => {
+    if (events) events.add({ type, ip: ci.ip, country: ci.country, remote: ci.remote, detail });
+    if (TRACKED[type]) track(TRACKED[type], ci, { detail, ...extra });
+  };
   const log = (msg) => console.log(`[security] ${msg}`);
   const warn = (msg) => console.warn(`[security] WARNING: ${msg}`);
 
@@ -416,7 +428,11 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
     // Host header: stops DNS-rebinding style tricks when a list of expected names is configured.
     if (S.allowedHosts.size && rawPath !== '/api/health') {
       const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
-      if (!S.allowedHosts.has(host)) { log(`rejected Host "${host.slice(0, 80)}" from ${ci.ip}`); plain(res, 421, 'Misdirected request'); return null; }
+      if (!S.allowedHosts.has(host)) {
+        log(`rejected Host "${host.slice(0, 80)}" from ${ci.ip}`);
+        track('blocked_host', ci, { detail: `Host ${host.slice(0, 80)}`, path: rawPath });
+        plain(res, 421, 'Misdirected request'); return null;
+      }
     }
     // /api/health stays readable from anywhere (monitoring, the container's own health check) but is still
     // counted against the per-address request limit, so it can't be used as an unmetered endpoint.
@@ -425,10 +441,15 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
         log(`blocked ${ci.ip} (${ci.country}) by geo filter`);
         const k = `${ci.ip}|${ci.country}`, nowMs = Date.now();
         if (nowMs - (geoSeen.get(k) || 0) > 10 * 60e3) { geoSeen.set(k, nowMs); if (geoSeen.size > 5000) geoSeen.clear(); note('geo_blocked', ci, `Country ${ci.country} is not allowed`); }
+        // The activity log only keeps one of these per address every 10 minutes; the history keeps them all.
+        track('blocked_geo', ci, { detail: `Country ${ci.country} is not allowed`, path: rawPath });
         plain(res, 403, 'Forbidden'); return null;
       }
     }
-    if (overRate(ci.ip)) { plain(res, 429, 'Too many requests', { 'Retry-After': '60' }); return null; }
+    if (overRate(ci.ip)) {
+      track('blocked_rate', ci, { detail: `Over ${S.rateLimit} requests a minute`, path: rawPath });
+      plain(res, 429, 'Too many requests', { 'Retry-After': '60' }); return null;
+    }
 
     const write = !['GET', 'HEAD'].includes(req.method);
     if (write) {
@@ -438,8 +459,13 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
         let oh = '';
         try { oh = new URL(origin).host.toLowerCase(); } catch { /* bad origin */ }
         const hosts = [req.headers.host, ...(ci.peerPrivate ? [req.headers['x-forwarded-host']] : [])].filter(Boolean).map((h) => String(h).split(',')[0].trim().toLowerCase());
-        if (!oh || !hosts.includes(oh)) { log(`blocked cross-origin ${req.method} ${rawPath} from ${ci.ip}`); plain(res, 403, 'Cross-origin request blocked'); return null; }
+        if (!oh || !hosts.includes(oh)) {
+          log(`blocked cross-origin ${req.method} ${rawPath} from ${ci.ip}`);
+          track('blocked_origin', ci, { detail: `From ${String(origin).slice(0, 80)}`, path: rawPath });
+          plain(res, 403, 'Cross-origin request blocked'); return null;
+        }
       } else if (origin === 'null' || /^cross-site$/i.test(req.headers['sec-fetch-site'] || '')) {
+        track('blocked_origin', ci, { detail: 'Marked cross-site by the browser', path: rawPath });
         plain(res, 403, 'Cross-origin request blocked'); return null;
       }
     }
@@ -575,7 +601,9 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
         const prior = events.all().filter((e) => e.type === 'login_ok' && e.remote);
         isNewCountry = prior.length > 0 && !prior.some((e) => e.country === ctx.ci.country);
       }
-      note('login_ok', ctx.ci, second === 'recovery' ? 'Signed in with a recovery code' : (wait ? 'Signed in during a lockout' : ''));
+      // Which way they got in: useful to see at a glance whether recovery codes are being leaned on.
+      const method = second === 'recovery' ? 'recovery' : second === 'totp' ? 'authenticator' : 'password';
+      note('login_ok', ctx.ci, second === 'recovery' ? 'Signed in with a recovery code' : (wait ? 'Signed in during a lockout' : ''), { method });
       if (isNewCountry) note('login_new_country', ctx.ci, `First sign-in from ${ctx.ci.country}`);
       if (second === 'recovery') note('recovery_used', ctx.ci, `${tf.recovery.length} recovery code${tf.recovery.length === 1 ? '' : 's'} left`);
       send(res, 200, { ok: true });
@@ -669,5 +697,5 @@ module.exports = function createSecurity({ configDir, readOnly, events }) {
     remoteReadOnly: S.remoteReadOnly, allowedHosts: S.allowedHosts.size,
   });
 
-  return { init, gate, handleAuthApi, status, summary, clientInfo: client, setCookie, note };
+  return { init, gate, handleAuthApi, status, summary, clientInfo: client, setCookie, note, track };
 };

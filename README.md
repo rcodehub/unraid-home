@@ -20,6 +20,7 @@ It is one small Node.js process (no database, no npm dependencies) that stores e
 **Monitoring**
 - Status dot per tile showing whether the app's public (Remote) address actually answers, unhealthy-container marks, and an **Update available** badge from Unraid's own update check.
 - Stats strip: CPU, memory, load, temperature, uptime, array/cache usage.
+- **Visitor history**: a dashboard of page loads, sign-ins, failures and blocked requests over the last day, month or year, kept as plain files in `/config` with no database.
 - Alerts to **ntfy, Gotify, Discord, a generic webhook or email** for events you choose: lockouts, sign-ins from a new country, password or two-factor changes, apps going down/up, containers stopping, updates, and more.
 - Activity log of sign-ins, failures, lockouts and changes.
 
@@ -82,7 +83,7 @@ Open `http://<server-ip>:8484`.
 | Container path | Mode | Needed? | Purpose |
 |---|---|---|---|
 | `/var/run/docker.sock` | read-only | **yes** | Discover containers |
-| `/config` (e.g. `/mnt/user/appdata/unraid-home`) | read-write | **yes** | All settings, password hash, 2FA, themes, uploaded images, activity log |
+| `/config` (e.g. `/mnt/user/appdata/unraid-home`) | read-write | **yes** | All settings, password hash, 2FA, themes, uploaded images, activity log, visitor history |
 | `/templates` (`/boot/config/plugins/dockerMan/templates-user`) | read-only | no | Hover summaries from each app's Unraid template Overview text |
 | `/unraid-update-status.json` (`/var/lib/docker/unraid-update-status.json`) | read-only | no | "Update available" badges |
 | `/mnt/user`, `/mnt/cache` | read-only | no | Array and cache usage in the stats strip |
@@ -196,6 +197,49 @@ Set one or more of `NOTIFY_NTFY_URL`, `NOTIFY_GOTIFY_URL` + `NOTIFY_GOTIFY_TOKEN
 
 ### Activity log and two-factor
 Edit mode shows recent sign-ins, failures, lockouts and changes (stored in `/config/events.jsonl`, last 500). Under **Security** you can set up an **authenticator app** (scan the QR code, confirm with your password); you get 8 one-time recovery codes. Once it's set up, the login page accepts either the password **or** a code from the app (or a recovery code) on its own. The page says so, and it only ever sends one of the two: typing in one box clears the other, so you can't accidentally fill in both (the server would use the password and ignore the code). A code alone is easier to guess than a password, so wrong codes count toward the lockout and an address that is locked out can't use a code at all. Because the password still works by itself, this is a convenience, not an extra barrier; the authenticator is there for convenience, e.g. signing in from a phone without typing the password. If you lose both the app and the codes, delete `/config/totp.json` and restart the container.
+
+### Visitor history (the Visitors panel)
+
+A dashboard of who has been reaching the page, kept in a **flat file store in `/config/analytics`** — no database server, no second container, nothing to install. Open **Edit mode → Visitors** from your home network.
+
+**What it records.** One entry per page load (not per request: scripts, icons and the page's own refreshing are not counted), every sign-in and failed sign-in (and which of password, authenticator or recovery code was used), every lockout, and every request turned away by the country filter, the host allow-list, the rate limit, the cross-site check or the LAN-only edit rule. Also password and two-factor changes, container start/stop/restart, and:
+
+- **Scans** — a request for a path this app doesn't have, which is nearly always a bot trying `/wp-login.php`, `/.env`, `/.git/config` and the like. The dashboard lists the most-probed paths, so you can see what is being tried. Nothing reached anything; these are 404s. The handful of paths browsers and phones ask for out of habit (`/favicon.ico`, `/robots.txt`, uploaded icons that have since been deleted) are ignored so the list stays useful.
+- **Apps opened** — which tiles actually get clicked, so you can see what you use and what to pin or remove. The page posts a few bytes in the background when you open a tile; it's one small request per click, so human-rate, and it never delays opening the app. Opens from the remote view count too, though the dashboard itself stays on the LAN.
+- **App availability** — the Remote URL check already runs every `UPTIME_MINUTES` for every tile, so the result of each check moves a counter and only a change of state is written to the log. That gives "Sonarr 99.2% over 30 days, 4 outages" for no extra work. It measures the whole path (Cloudflare → tunnel → proxy → app) as seen from this container, so a red figure can mean the route broke rather than the app.
+
+**What the panel shows.** Pick 7 days, 30 days, 90 days or a year, then:
+- Tiles for page loads (split into home network and outside), visitors a day, apps opened, sign-ins (with the method used), blocked requests and scans.
+- A chart of page loads a day, split home network vs outside.
+- A chart of failed sign-ins and blocked requests a day.
+- Most opened apps, top countries, busiest addresses and browsers.
+- Most probed paths, and a per-app availability table with checks, missed checks and outages.
+- The most recent failed sign-ins and blocked requests, with time, address, country and reason.
+- **Show numbers** turns the charts into a plain table, and **Download CSV** saves one row per day.
+
+**Getting there.** On your home network a **Visitors** button sits next to **Edit** in the header, so you can open the dashboard without going into Edit mode; it is also a panel inside Edit mode. The button never appears over the internet.
+
+**The files**, both plain text you can read, grep or delete:
+
+| File | What it holds | Kept for |
+|---|---|---|
+| `/config/analytics/YYYY-MM-DD.jsonl` | One JSON object per line: every event of that day with its time, address, country and reason | `ANALYTICS_RAW_DAYS` (30) |
+| `/config/analytics/daily.json` | One small rolled-up row per day: totals, countries, busiest addresses, browsers | `ANALYTICS_DAYS` (365) |
+
+Writes are buffered, so a burst of traffic is a handful of disk writes rather than one per hit, and each day file is capped so a long scan can't fill your disk. The rolled-up file is what the year view reads, so a year of history costs well under a megabyte. If the container is killed outright, the current day is rebuilt from its raw log at the next start.
+
+**Addresses and privacy.** `ANALYTICS_IP_MODE=full` (the default) records each visitor's address, which is what you want for spotting an attacker on your own server. `masked` drops the last part of the address (`203.0.113.77` → `203.0.113.0`), and `none` records no addresses at all. The dashboard is never shown over the internet, only from your LAN, and the full user-agent string is never stored — only a family name such as "Chrome on Windows" or "bot".
+
+**Turning it off.** `ANALYTICS=false` records nothing and creates no files. The shorter **Activity log** under Security is separate and stays either way.
+
+### Connection status
+
+If Nginx Proxy Manager or the Cloudflare helper is set up, a **Connections** panel at the top of the Visitors page (and a line in each of their own Edit-mode panels) says whether this container can actually reach them right now:
+
+- **Nginx Proxy Manager** — signs in with `NPM_USER` / `NPM_PASSWORD` and counts your proxy hosts. "Signed in to http://192.168.5.105:7818 · 14 proxy hosts" means the address, the login and the user's permissions are all right. A failure names which of those went wrong.
+- **Cloudflare** — looks up `CLOUDFLARE_TUNNEL_ID` with your API token. "Tunnel “home” is healthy, 4 connections" means the token works, the account and tunnel ids match, and cloudflared is connected. The chip turns red if the tunnel is `degraded`, `down` or `inactive`, which is usually cloudflared being stopped on the server.
+
+Each check is a real call to someone else's API, so results are cached for a minute; **Check again** forces a fresh one. Checks only run from your home network, never through the tunnel.
 
 ### Status, updates and stats
 - A coloured dot on a tile shows whether its **Remote URL** answers over the internet (checked every `UPTIME_MINUTES`, default 5; a single miss is held back so blips don't alert). A red/amber mark shows an unhealthy container. Turn off with `UPTIME_CHECKS=false`.
@@ -384,6 +428,11 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `REMOTE_DOMAIN` | *(blank)* | Main domain; apps get a Remote URL from it (also editable in Edit mode) |
 | `REMOTE_URL_TEMPLATE` | `https://{name}.{domain}` | Pattern for those automatic Remote URLs |
 | `UPTIME_CHECKS` / `UPTIME_MINUTES` | `true` / `5` | Check Remote URLs and show status dots |
+| **Visitor history** | | |
+| `ANALYTICS` | `true` | Keep the visitor/security history in `/config/analytics` |
+| `ANALYTICS_DAYS` | `365` | How long the small per-day totals are kept |
+| `ANALYTICS_RAW_DAYS` | `30` | How long the full event-by-event log is kept |
+| `ANALYTICS_IP_MODE` | `full` | `full`, `masked` (hide the last part) or `none` |
 | **Alerts** (events are chosen on the page) | | |
 | `NOTIFY_NTFY_URL` / `NOTIFY_NTFY_TOKEN` | *(blank)* | ntfy topic address (+ optional token) |
 | `NOTIFY_GOTIFY_URL` / `NOTIFY_GOTIFY_TOKEN` | *(blank)* | Gotify server and app token |

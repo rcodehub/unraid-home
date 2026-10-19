@@ -170,8 +170,21 @@ module.exports = function createNpm(opts) {
     }
   }
 
+  // Can we reach Nginx Proxy Manager and does the login work? Used for the connection chip on the page.
+  async function check() {
+    if (!configured) return { configured: false };
+    const r = await call('GET', '/api/nginx/proxy-hosts');
+    if (r.status !== 200 || !Array.isArray(r.json)) throw apiError(r, 'Signed in, but could not list proxy hosts (does that user have Proxy Hosts: Manage?)');
+    const enabled = r.json.filter((h) => h.enabled !== 0 && h.enabled !== false).length;
+    return {
+      configured: true,
+      hosts: r.json.length,
+      detail: `Signed in to ${base.origin}${prefix} · ${r.json.length} proxy host${r.json.length === 1 ? '' : 's'}${enabled !== r.json.length ? ` (${enabled} enabled)` : ''}`,
+    };
+  }
+
   return {
-    configured, forwardHost, plan, create,
+    configured, forwardHost, plan, create, check,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

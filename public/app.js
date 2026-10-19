@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = (s, root = document) => root.querySelector(s);
-const state = { data: null, edit: false, query: '', editing: null, page: '' };
+const state = { data: null, edit: false, visitors: false, query: '', editing: null, page: '' };
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
 const POLL_MS = 15000;
 
@@ -90,7 +90,9 @@ function render() {
   const ti = $('#title-input');
   ti.hidden = !state.edit;
   if (document.activeElement !== ti) ti.value = d.title;
-  $('#edit-toggle').hidden = d.readOnly;
+  $('#edit-toggle').hidden = d.readOnly || state.visitors;
+  $('#visitors-toggle').hidden = d.remote || !(d.analytics && d.analytics.enabled);
+  $('#visitors-toggle').setAttribute('aria-pressed', String(!!state.visitors));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -130,6 +132,21 @@ function render() {
   const pl = $('#page-layout');
   pl.hidden = d.readOnly || !state.edit;
   pl.value = d.pageLayout || 'stacked';
+  // The Visitors dashboard is also reachable without entering Edit mode (home network only). It takes
+  // over the page, so the tiles, tabs and layout picker step aside while it is open.
+  if (state.visitors && !d.remote && d.analytics && d.analytics.enabled) {
+    pl.hidden = true;
+    renderTabs(pages, false, order, byGroup, pageOf);
+    main.className = 'page-stacked';
+    const back = el('div', 'sec-btns');
+    const b = el('button', 'btn', '← Back to apps'); b.type = 'button';
+    b.addEventListener('click', () => toggleVisitors(false));
+    back.append(b);
+    main.append(back, connectionsBox(d), visitorsBox(d));
+    renderStats(d);
+    return;
+  }
+
   const free = d.pageLayout === 'free';
   const host = free ? el('div', 'canvas') : main;
   let shown = 0;
@@ -149,7 +166,7 @@ function render() {
       : d.remote ? 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.' : 'No apps found yet.'));
   }
   renderStats(d);
-  if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmBox(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
+  if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmBox(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
 
   // Remembered containers that are no longer on the server
   if (state.edit && d.missing && d.missing.length) {
@@ -334,6 +351,7 @@ function npmBox(d) {
     box.append(el('p', 'hint', 'Not set up. Add NPM_URL, NPM_USER and NPM_PASSWORD to this container (use a separate NPM user that can manage Proxy Hosts) and this panel will create the proxy hosts for you.'));
     return box;
   }
+  box.append(connLine('npm', 'Connection'));
   box.append(el('p', 'hint', `Creates a proxy host in ${n.url} for every app that has a Remote URL, forwarding to ${n.forwardHost || 'the server'} on the app's port. Hosts that already exist are never changed or deleted.${n.auto ? ' Automatic sync is on: new apps are added every few minutes.' : ''}`));
 
   const bar = el('div', 'npm-bar');
@@ -395,6 +413,7 @@ function cfBox(d) {
     box.append(el('p', 'hint', 'Not set up. Add CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID to this container and this panel can add the wildcard DNS record and tunnel rule for your Remote domain (see the README for the token permissions).'));
     return box;
   }
+  box.append(connLine('cloudflare', 'Connection'));
   if (!c.domain) { box.append(el('p', 'hint', 'Set the Remote domain above first; that is the domain this panel sets up.')); return box; }
   box.append(el('p', 'hint', `Sets up *.${c.domain} once: a wildcard DNS record, a tunnel rule to ${c.service}${c.access ? ', and a Cloudflare Access login' : ''}. It only adds what is missing and never edits or deletes anything.`));
   const bar = el('div', 'npm-bar');
@@ -716,6 +735,22 @@ function iconEl(i) {
   return wrap;
 }
 
+/*
+ * Tell the server a tile was opened, so the Visitors page can show which apps actually get used.
+ * sendBeacon is made for exactly this: the browser posts it in the background and it still arrives when
+ * the click is navigating this tab away. It is fire and forget — a failure must never delay the click.
+ */
+function noteOpen(id) {
+  if (!id || !state.data || !state.data.analytics || !state.data.analytics.enabled) return;
+  const body = JSON.stringify({ id });
+  try {
+    if (navigator.sendBeacon && navigator.sendBeacon('api/click', new Blob([body], { type: 'application/json' }))) return;
+  } catch { /* fall through to fetch */ }
+  try {
+    fetch('api/click', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  } catch { /* never block opening the app */ }
+}
+
 function tile(i) {
   const href = safeHref(resolveHost(i.url || ''));
   const a = el('a', 'tile');
@@ -729,6 +764,7 @@ function tile(i) {
   } else if (href) {
     a.href = href;
     if (state.data.newTab) { a.target = '_blank'; a.rel = 'noopener noreferrer'; }
+    a.addEventListener('click', () => noteOpen(i.id));
   } else {
     a.setAttribute('aria-disabled', 'true');
     a.title = 'No web UI detected — use Edit to add a URL';
@@ -903,6 +939,19 @@ $('#edit-toggle').addEventListener('click', () => {
   render();
   if (!state.edit) load(true); // catch up on anything that changed while editing
 });
+function toggleVisitors(on) {
+  closeCopyMenu();
+  state.visitors = on === undefined ? !state.visitors : on;
+  if (state.visitors && state.edit) { // leaving Edit mode on the way in
+    state.edit = false;
+    $('#edit-toggle').textContent = 'Edit';
+    $('#edit-toggle').setAttribute('aria-pressed', 'false');
+  }
+  $('#visitors-toggle').textContent = state.visitors ? 'Apps' : 'Visitors';
+  render();
+  if (!state.visitors) load(true);
+}
+$('#visitors-toggle').addEventListener('click', () => toggleVisitors());
 $('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
 $('#page-layout').addEventListener('change', (e) => act(async () => {
   const v = e.target.value;

@@ -20,6 +20,7 @@ http.createServer((req, res) => {
     if (p === '/zones') return ok(res, state.zones.filter((z) => z.name === u.searchParams.get('name')));
     if (p === '/zones/z1/dns_records' && req.method === 'GET') return ok(res, state.dns.filter((r) => r.name === u.searchParams.get('name')));
     if (p === '/zones/z1/dns_records' && req.method === 'POST') { const r = { id: 'r' + state.dns.length, ...b }; state.dns.push(r); return ok(res, r); }
+    if (/\/cfd_tunnel\/t1$/.test(p)) return ok(res, { id: 't1', name: 'home', status: 'healthy', connections: [{ id: 'c1' }, { id: 'c2' }] });
     if (/\/cfd_tunnel\/t1\/configurations$/.test(p)) {
       if (req.method === 'GET') return ok(res, state.tunnel);
       state.tunnel = { config: b.config }; return ok(res, state.tunnel);

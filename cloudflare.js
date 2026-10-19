@@ -139,5 +139,21 @@ module.exports = function createCloudflare(opts) {
     return results;
   }
 
-  return { configured, service, tunnelHost, accessEmails: emails, plan, apply };
+  // Is the API token good and does the tunnel exist? Used for the connection chip on the page.
+  async function check() {
+    if (!configured) return { configured: false };
+    const t = await call('GET', `/accounts/${opts.accountId}/cfd_tunnel/${opts.tunnelId}`);
+    if (!t || !t.id) throw new Error('Cloudflare does not know that tunnel id for this account');
+    const conns = Array.isArray(t.connections) ? t.connections.length : 0;
+    const state = String(t.status || '').toLowerCase();
+    return {
+      configured: true,
+      name: t.name || opts.tunnelId,
+      status: state,              // healthy | degraded | down | inactive
+      connections: conns,
+      detail: `Tunnel “${t.name || opts.tunnelId}” is ${state || 'unknown'}${conns ? `, ${conns} connection${conns === 1 ? '' : 's'}` : ''}`,
+    };
+  }
+
+  return { configured, service, tunnelHost, accessEmails: emails, plan, apply, check };
 };

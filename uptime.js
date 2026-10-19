@@ -34,7 +34,7 @@ function probe(url, timeout = 8000) {
   });
 }
 
-module.exports = function createUptime({ targets, events, minutes }) {
+module.exports = function createUptime({ targets, events, minutes, onCheck }) {
   const state = new Map(); // id -> { s, code, ms, at, miss, error, url }
   let running = false;
   let timer = null;
@@ -57,6 +57,9 @@ module.exports = function createUptime({ targets, events, minutes }) {
             if (cur.miss < 2 && prev && prev.shown && prev.shown !== 'down') { cur.s = prev.s; cur.hold = true; } // one miss: wait for a second
           }
           const eff = cur.s;
+          // Every check feeds the availability counters (a counter move, not a log line); only a change
+          // of state is worth an event.
+          if (onCheck) { try { onCheck(t, eff !== 'down', prev && prev.shown ? prev.shown : null); } catch { /* never let history break a check */ } }
           if (events && prev && prev.shown && prev.shown !== eff) {
             const why = r.code ? `HTTP ${r.code}` : (r.error || 'no answer');
             if (eff === 'down') events.add({ type: 'uptime_down', detail: `${t.name}: ${t.url} (${why})` });
