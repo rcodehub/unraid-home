@@ -348,7 +348,7 @@ function npmBox(d) {
   const box = el('section', 'remote-box npm-box');
   box.append(el('h3', 'npm-title', 'Nginx Proxy Manager'));
   if (!n.configured) {
-    box.append(el('p', 'hint', 'Not set up. Add NPM_URL, NPM_USER and NPM_PASSWORD to this container (use a separate NPM user that can manage Proxy Hosts) and this panel will create the proxy hosts for you.'));
+    box.append(el('p', 'hint', "Not set up. Add NPM_URL, NPM_USER and NPM_PASSWORD to this container (use a separate NPM user that can manage Proxy Hosts) and this panel will create the proxy hosts for you. NPM_URL is the address of NPM's own admin page, usually port 7818 — not the port it proxies your sites on."));
     return box;
   }
   box.append(connLine('npm', 'Connection'));

@@ -64,3 +64,12 @@ Added to the visitor history, all of it writing only on events that are already 
   giving uptime percentage, missed checks and outage counts per app over the chosen range.
 - **Sign-in method**: password, authenticator or recovery code, shown on the Sign-ins tile.
 - The numbers table and CSV export gained "opened" and "scans" columns.
+
+## 1.2.1 — 2026-10-19
+
+Fixed
+- An Nginx Proxy Manager login that answers 404 or 405 now says what is actually wrong (NPM_URL pointing at
+  the proxy port instead of NPM's admin page) rather than just "login failed: HTTP 405".
+- NPM_URL is now described the same way everywhere — the Unraid template, the settings file, the panel on
+  the page and the README all say it is NPM's own admin address (port 81, usually :7818), not the port NPM
+  serves proxied sites on. That mix-up was the cause of the 405.

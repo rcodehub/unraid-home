@@ -73,6 +73,11 @@ module.exports = function createNpm(opts) {
       throw new Error('That Nginx Proxy Manager user has two-factor login on. Create a separate user for this app without 2FA.');
     }
     if (r.status !== 200 || !r.json || !r.json.token) {
+      // 404/405 means something answered but has no login API there: nearly always NPM_URL pointing at the
+      // proxy side (port 80/443) or at another app, instead of NPM's admin page (port 81 in the container).
+      if (r.status === 404 || r.status === 405) {
+        throw new Error(`${base.origin}${prefix} answered HTTP ${r.status} for the login, so it is not the Nginx Proxy Manager admin API. NPM_URL must be the address you open NPM's own admin page on (its port 81 inside the container, often :7818 on Unraid), not the port it serves your proxied sites on.`);
+      }
       throw apiError(r, r.status === 401 || r.status === 400 ? 'Nginx Proxy Manager rejected the login (check NPM_USER / NPM_PASSWORD)' : 'Nginx Proxy Manager login failed');
     }
     token = r.json.token;

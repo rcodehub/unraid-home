@@ -48,7 +48,10 @@ function connLine(which, label) {
   }
   if (connState.error) { row.append(el('span', 'sec-chip bad', 'unknown'), `${label}: ${connState.error}`); return row; }
   if (!c || !c.configured) { row.append(el('span', 'sec-chip', 'not set up'), `${label} is not configured on this container.`); return row; }
-  if (!c.ok) { row.append(el('span', 'sec-chip bad', 'not connected'), `${label}: ${c.error}`); return row; }
+  if (!c.ok) {
+    row.append(el('span', 'sec-chip bad', 'not connected'), `${label}: ${c.error}`);
+    return row;
+  }
   const warn = which === 'cloudflare' && c.status && c.status !== 'healthy';
   row.append(el('span', `sec-chip ${warn ? 'bad' : 'on'}`, warn ? c.status : 'connected'), `${label}: ${c.detail}${c.ms ? ` (${c.ms} ms)` : ''}`);
   return row;

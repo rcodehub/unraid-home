@@ -71,7 +71,7 @@ const OPTIONS = [
   ['NOTIFY_EMAIL_TO', 'me@example.com', 'Who gets email alerts; comma-separated'],
   ['NOTIFY_EVENTS', '', 'Starting selection of events that alert (comma-separated ids); normally chosen on the page'],
   ['# Nginx Proxy Manager'],
-  ['NPM_URL', 'http://192.168.1.10:7818', 'NPM admin address'],
+  ['NPM_URL', 'http://192.168.1.10:7818', "NPM ADMIN address (its port 81, usually :7818) - not the 80/443 port it proxies sites on"],
   ['NPM_USER', '', 'NPM user (email) that can manage Proxy Hosts, without two-factor'],
   ['NPM_PASSWORD', '', "That user's password"],
   ['NPM_FORWARD_HOST', '', 'Address NPM should forward to (default: the host in NPM_URL)'],

@@ -301,7 +301,7 @@ Limits and honesty notes:
 
 ### Nginx Proxy Manager sync (Edit mode → Nginx Proxy Manager)
 
-Set `NPM_URL` (the NPM **admin** address, e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). **Preview** lists each app's host name and target; **Create** adds the selected ones. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. `NPM_AUTO_SYNC=true` adds hosts for new apps on a timer. It never edits or deletes existing hosts. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
+Set `NPM_URL` (the NPM **admin** address — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). **Preview** lists each app's host name and target; **Create** adds the selected ones. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. `NPM_AUTO_SYNC=true` adds hosts for new apps on a timer. It never edits or deletes existing hosts. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
 
 ### Country and host filtering
 
@@ -336,7 +336,7 @@ The page has a login and a set of hardening measures that apply whether or not y
 If you use [Nginx Proxy Manager](https://nginxproxymanager.com/) behind the tunnel, the app can create the proxy hosts for you instead of you adding each one by hand.
 
 1. In NPM, create a separate user (Users → Add User) with **Proxy Hosts: Manage** and everything else hidden, and **no two-factor login**. Don't reuse your admin account.
-2. On this container set `NPM_URL` (the NPM **admin** address, e.g. `http://192.168.5.105:7818`), `NPM_USER` and `NPM_PASSWORD`. `NPM_FORWARD_HOST` is the address NPM should forward to (your Unraid IP); if blank it uses the host in `NPM_URL`.
+2. On this container set `NPM_URL`, `NPM_USER` and `NPM_PASSWORD`. **`NPM_URL` is the NPM *admin* address** — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — for example `http://192.168.5.105:7818`. Pointing it at the proxy port is the usual mistake; the connection check then reports HTTP 405. `NPM_FORWARD_HOST` is the address NPM should forward to (your Unraid IP); if blank it uses the host in `NPM_URL`.
 3. Open the page from your home network, go to Edit mode and find the **Nginx Proxy Manager** panel at the bottom. **Preview** lists, for every app with a web UI and a Remote URL, the host name it will create (e.g. `sonarr.example.com`) and where it forwards (`http://192.168.5.105:8989`, the app's published port). Untick any you don't want, then **Create**.
 4. Each host is created like one you'd add by hand: Websockets on, Block Common Exploits on, and **no certificate and no forced HTTPS** (Cloudflare ends TLS; the tunnel reaches NPM over plain HTTP, so forcing HTTPS here would loop). Set `NPM_ACCESS_LIST_ID` to put an NPM access list on every new host.
 
@@ -444,7 +444,7 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `NOTIFY_EMAIL_FROM` / `NOTIFY_EMAIL_TO` | *(user)* / *(blank)* | Sender and recipients (comma-separated) |
 | `NOTIFY_EVENTS` | *(defaults)* | Starting selection of alert event ids |
 | **Nginx Proxy Manager** | | |
-| `NPM_URL` / `NPM_USER` / `NPM_PASSWORD` | *(blank)* | NPM admin address and a Proxy-Hosts-only user |
+| `NPM_URL` / `NPM_USER` / `NPM_PASSWORD` | *(blank)* | NPM **admin** address (its port 81, usually `:7818`, **not** the 80/443 proxy port) and a Proxy-Hosts-only user |
 | `NPM_FORWARD_HOST` | host of `NPM_URL` | Address NPM forwards to (your Unraid IP) |
 | `NPM_ACCESS_LIST_ID` | `0` | NPM access list for created hosts |
 | `NPM_AUTO_SYNC` / `NPM_SYNC_MINUTES` | `false` / `10` | Create hosts for new apps automatically |
@@ -476,6 +476,7 @@ What lives where: **container variables** hold secrets and connections (above). 
 - **Status dot red for an app that works:** the dot tests the *Remote URL* from this container; check the tunnel route, DNS and NPM host for that name.
 - **Page keeps jumping in Edit mode:** make sure you're on the latest image (automatic refresh is off while editing).
 - **Test alert fails with "Gmail refused the login":** Gmail never accepts your normal Google password here. Turn on 2-Step Verification, then create an app password at **[myaccount.google.com/apppasswords](https://myaccount.google.com/apppasswords)** and paste the 16-character code into `NOTIFY_SMTP_PASSWORD`. (That page only exists once 2-Step Verification is on, and a Workspace admin can disable it for managed accounts.)
+- **Nginx Proxy Manager says "HTTP 405" or "HTTP 404":** `NPM_URL` is not pointing at NPM's admin API. It must be the address you open NPM's own admin page on — its port **81** inside the container, which Unraid templates usually publish as `:7818` — not the port NPM serves your proxied sites on (80/443) and not a hostname that goes back through the proxy. A 401 instead means the address is right and `NPM_USER` / `NPM_PASSWORD` are wrong.
 - **Container log:** Docker tab → unraid-home → Logs shows failed logins, lockouts, NPM/Cloudflare changes and any settings warnings.
 
 ## Developing on a PC
