@@ -203,6 +203,81 @@ test('a flood of IPv6 addresses in one /64 cannot dodge the lockout', async () =
   assert.equal(other.status, 401);
 });
 
+test('the lock is lifted by signing in, so it can always be undone', async () => {
+  const dir = path.join(tmp, 'locked');
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18645', CONFIG_DIR: dir, PASSWORD: PW });
+  await waitFor('http://127.0.0.1:18645/api/health');
+
+  // not signed in (the LAN needs no login by default), so turn the lock on from the page
+  const open1 = client('http://127.0.0.1:18645');
+  assert.equal((await open1('GET', '/api/home')).json.readOnly, false);
+  assert.equal((await open1('PUT', '/api/options', { options: { READ_ONLY: true } })).status, 200);
+
+  // now an unsigned visitor can look but not change, and the page tells them why
+  const anon = client('http://127.0.0.1:18645');
+  const home = (await anon('GET', '/api/home')).json;
+  assert.equal(home.readOnly, true);
+  assert.equal(home.locked, true, 'the page should say it is locked, not just read-only');
+  const refused = await anon('PUT', '/api/settings', { title: 'nope' });
+  assert.equal(refused.status, 403);
+  assert.match(refused.json.error, /[Ss]ign in/);
+  assert.equal((await anon('GET', '/api/options')).status, 403);
+
+  // signing in lifts it — including for the setting itself, which is the whole point
+  assert.equal((await anon('POST', '/api/login', { password: PW })).status, 200);
+  const inHome = (await anon('GET', '/api/home')).json;
+  assert.equal(inHome.readOnly, false);
+  assert.equal(inHome.locked, false);
+  assert.equal((await anon('GET', '/api/options')).status, 200);
+  assert.equal((await anon('PUT', '/api/options', { options: { READ_ONLY: false } })).status, 200);
+  assert.equal((await client('http://127.0.0.1:18645')('GET', '/api/home')).json.readOnly, false);
+});
+
+test('the lock cannot be set when there is no login to undo it with', async () => {
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18646', CONFIG_DIR: path.join(tmp, 'nolock') });
+  await waitFor('http://127.0.0.1:18646/api/health');
+  const c = client('http://127.0.0.1:18646');
+  const r = await c('PUT', '/api/options', { options: { READ_ONLY: true } });
+  assert.equal(r.status, 400);
+  assert.match(r.json.error, /login/i);
+  assert.equal((await c('GET', '/api/home')).json.readOnly, false);
+});
+
+test('alerts: email is first, each channel can be tested on its own, settings apply live', async () => {
+  const dir = path.join(tmp, 'alerts');
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18643', CONFIG_DIR: dir });
+  await waitFor('http://127.0.0.1:18643/api/health');
+  const c = client('http://127.0.0.1:18643');
+
+  const group = (await c('GET', '/api/options')).json.groups.find((g) => g.id === 'alerts');
+  assert.match(group.options[0].label, /^Email/, 'email should come first');
+  assert.equal(group.options.filter((o) => o.test).length, 5, 'every channel needs a test button');
+  assert.equal(group.options.find((o) => o.key === 'NOTIFY_EMAIL_TO').test, 'email');
+
+  // nothing set up yet
+  assert.equal((await c('POST', '/api/notify/test', {})).status, 400);
+  const notReady = await c('POST', '/api/notify/test', { channel: 'ntfy' });
+  assert.equal(notReady.status, 200);
+  assert.match(notReady.json.results.ntfy, /not set up/);
+
+  // setting a channel on the page works without a restart
+  const hookPort = 18652;
+  const hook = `http://127.0.0.1:${hookPort}/hook`;
+  const hits = [];
+  const srv = require('node:http').createServer((req, res) => { hits.push(req.url); res.writeHead(200); res.end('ok'); });
+  await new Promise((r) => srv.listen(hookPort, '127.0.0.1', r));
+  try {
+    assert.equal((await c('PUT', '/api/options', { options: { NOTIFY_WEBHOOK_URL: hook } })).status, 200);
+    assert.deepEqual((await c('GET', '/api/home')).json.notify.channels, ['webhook']);
+    await sleep(300); // saving settings is itself an alertable event, so let that one land first
+    const before = hits.length;
+    const sent = await c('POST', '/api/notify/test', { channel: 'webhook' });
+    assert.equal(sent.json.results.webhook, 'sent', JSON.stringify(sent.json));
+    assert.equal(Object.keys(sent.json.results).length, 1, 'only the channel asked for should be used');
+    assert.equal(hits.length - before, 1, 'the test should send exactly one message');
+  } finally { srv.close(); }
+});
+
 test('settings: seeded from the template, changed on the page, reset back again', async () => {
   const dir = path.join(tmp, 'opts');
   start('server.js', {

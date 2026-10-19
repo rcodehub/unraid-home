@@ -53,7 +53,7 @@ const stats = statsMod({
   disks: CFG.statsDisks ? statsMod.parseDisks(CFG.statsDisks)
     : [['Array', '/mnt/user'], ['Cache', '/mnt/cache']].filter(([, p]) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } }).map(([label, p]) => ({ label, path: p })),
 });
-const notify = require('./notify')({ events, selected: () => settings.notifyEvents, title: () => settings.title || CFG.title });
+const notify = require('./notify')({ events, selected: () => settings.notifyEvents, title: () => settings.title || CFG.title, options });
 // These two hold a connection and a cached token, so they are rebuilt when their settings change rather
 // than reading each value per call. buildServices() is called again after the Settings page saves.
 let cf; let npm;
@@ -581,7 +581,7 @@ async function buildPayload(ctx) {
     settingsPage: remote ? null : { restartNeeded: options.describe().restartNeeded },
     cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
     npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
-    readOnly: ctx ? !ctx.canEdit : CFG.readOnly, remote, auth: ctx ? sec.status(ctx) : { enabled: false },
+    readOnly: ctx ? !ctx.canEdit : CFG.readOnly, locked: !!(ctx && ctx.locked && !ctx.canEdit), remote, auth: ctx ? sec.status(ctx) : { enabled: false },
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
@@ -948,7 +948,9 @@ async function handleApi(req, res, rawPath, ctx) {
   if (!ctx.canEdit) {
     if (ctx.remote && !CFG.readOnly) sec.note('edit_blocked', ctx.ci, `${m} ${rawPath}`);
     sec.track('blocked_edit', ctx.ci, { detail: `${m} ${rawPath}`, path: rawPath });
-    throw new HttpError(403, CFG.readOnly ? 'Editing is disabled (READ_ONLY=true)' : 'Editing is only allowed from your home network (REMOTE_READ_ONLY)');
+    throw new HttpError(403, ctx.locked
+      ? 'The page is locked. Sign in with the password to make changes (and to unlock it again under Settings).'
+      : 'Editing is only allowed from your home network (REMOTE_READ_ONLY)');
   }
   loadSettings(); // pick up any hand edits before changing anything
 
@@ -984,6 +986,10 @@ async function handleApi(req, res, rawPath, ctx) {
   if (rawPath === '/api/options' && m === 'PUT') {
     const b = await readJson(req);
     const patch = b && typeof b.options === 'object' && b.options ? b.options : b;
+    // The lock is undone by signing in, so locking with no login configured would leave no way back.
+    if (patch.READ_ONLY === true && !options.bool('AUTH') && patch.AUTH !== true) {
+      throw new HttpError(400, 'Turn the login on first. The lock is lifted by signing in, so locking the page while there is no login would leave no way to unlock it.');
+    }
     const r = options.set(patch);
     if (r.changed.length) {
       // Rebuild the things that hold a connection, so new addresses and tokens are used straight away.
@@ -1069,9 +1075,12 @@ async function handleApi(req, res, rawPath, ctx) {
     await saveSettings();
     return send(res, 200, { ok: true, chosen: notify.chosen() });
   }
+  // POST /api/notify/test  { "channel": "email" }  — one channel, or all of them when no channel is given
   if (rawPath === '/api/notify/test' && m === 'POST') {
-    if (!notify.channels().length) throw new HttpError(400, 'No alert channel is set up. Add NOTIFY_NTFY_URL, NOTIFY_GOTIFY_URL + NOTIFY_GOTIFY_TOKEN, NOTIFY_DISCORD_WEBHOOK, NOTIFY_WEBHOOK_URL, or NOTIFY_SMTP_HOST + NOTIFY_EMAIL_TO.');
-    const r = await notify.test();
+    const body = await readJson(req).catch(() => ({}));
+    const only = typeof body.channel === 'string' && body.channel ? body.channel.slice(0, 20) : '';
+    if (!only && !notify.channels().length) throw new HttpError(400, 'No alert channel is set up yet. Fill one in under Settings → Alerts.');
+    const r = await notify.test(only);
     return send(res, 200, { results: Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.ok ? 'sent' : `failed (${v.error || v.status})`])) });
   }
 

@@ -7,6 +7,7 @@
 
 const setState = {
   data: null, loading: false, error: '', group: '', advanced: false, dirty: new Map(), saving: false, saved: '',
+  tested: new Map(), // channel -> what the last Send test said
 };
 
 async function setLoad(force) {
@@ -40,8 +41,33 @@ async function setSave() {
   render();
 }
 
-// One control. `o` is the option as the server described it.
-function setField(o) {
+/*
+ * Send a test alert through one channel. Only offered on the setting that completes that channel, and only
+ * once it is actually set up on the server — an unsaved box cannot be tested, since the server sends it.
+ */
+async function setTest(channel, btn, out) {
+  btn.disabled = true;
+  const was = btn.textContent;
+  btn.textContent = 'Sending…';
+  out.className = 'set-test';
+  out.textContent = '';
+  try {
+    const r = await api('POST', 'api/notify/test', { channel });
+    const said = r.results[channel] || 'no answer';
+    setState.tested.set(channel, said);
+    out.textContent = said === 'sent' ? 'Sent — check that it arrived.' : said;
+    out.className = `set-test${said === 'sent' ? ' ok' : ' bad'}`;
+  } catch (e) {
+    out.textContent = e.message;
+    out.className = 'set-test bad';
+  }
+  btn.textContent = was;
+  btn.disabled = false;
+}
+
+// One control. `o` is the option as the server described it; `active` lists the alert channels that
+// are currently set up on the server.
+function setField(o, active) {
   const row = el('div', `set-row${o.advanced ? ' is-advanced' : ''}`);
   const head = el('div', 'set-head');
   const id = `opt-${o.key}`;
@@ -104,6 +130,20 @@ function setField(o) {
     rst.addEventListener('click', () => setMark(o.key, null));
     controls.append(rst);
   }
+  // A Send test button on the setting that completes an alert channel.
+  if (o.test) {
+    const ready = active.includes(o.test);
+    const t = el('button', 'btn small', 'Send test'); t.type = 'button';
+    const out = el('span', 'set-test');
+    if (!ready) {
+      t.disabled = true;
+      t.title = 'Fill this channel in and save first — the test is sent by the server, from what is saved.';
+    } else if (setState.dirty.size) {
+      t.title = 'Tests use what is saved, not the unsaved changes above.';
+    }
+    t.addEventListener('click', () => setTest(o.test, t, out));
+    controls.append(t, out);
+  }
   row.append(controls);
   if (o.help) row.append(el('p', 'set-help', o.help));
   return row;
@@ -143,8 +183,9 @@ function settingsBox(d) {
   if (g.help) box.append(el('p', 'hint', g.help));
 
   const shown = g.options.filter((o) => setState.advanced || !o.advanced);
+  const active = (d.notify && d.notify.channels) || [];
   const list = el('div', 'set-list');
-  for (const o of shown) list.append(setField(o));
+  for (const o of shown) list.append(setField(o, active));
   box.append(list);
 
   const hiddenCount = g.options.length - shown.length;

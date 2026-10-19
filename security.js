@@ -522,17 +522,31 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     }
 
     const ctx = { ip: ci.ip, remote: ci.remote, secure: ci.secure, authed: false, bypass: false, session: null, ci };
-    ctx.canEdit = !locked() && !(ci.remote && S.remoteReadOnly);
+    /*
+     * Who may change things. Two separate questions:
+     *   - the internet is read-only unless you turn that off (REMOTE_READ_ONLY)
+     *   - the lock (READ_ONLY) means "signing in is required before anything can be changed"
+     *
+     * The lock deliberately does NOT apply to someone signed in with the password. A setting that can
+     * switch itself off and leave no way back in is a trap: the lock lives in options.json, which wins
+     * over the container variable, so without this you could not undo it from the template either.
+     * Signing in is the key, and the lock does nothing at all when there is no login to sign in with.
+     */
+    const lockOn = () => S.authOn && locked();
+    const setEdit = () => { ctx.canEdit = !(ci.remote && S.remoteReadOnly) && (!lockOn() || (ctx.authed && !ctx.bypass)); };
+    ctx.locked = lockOn();
+    setEdit();
 
     const isPublic = PUBLIC_FILES.has(rawPath) || PUBLIC_API.has(rawPath) || (rawPath.startsWith('/pwa/') && /^\/pwa\/[\w.-]+\.png$/.test(rawPath));
-    if (!S.authOn) { ctx.authed = true; ctx.bypass = true; return ctx; }
+    if (!S.authOn) { ctx.authed = true; ctx.bypass = true; setEdit(); return ctx; }
 
     // A real sign-in is checked first, so signing in deliberately always beats a bypass: that is what lets
-    // you change the password or set up an authenticator even when your home network needs no login.
+    // you change the password, set up an authenticator, or take the lock off again.
     const sess = readSession(req, ci);
     if (sess) {
       ctx.authed = true;
       ctx.session = sess;
+      setEdit();
       // Keep the idle window sliding. Re-issue well before the timeout runs out, and at least hourly.
       const idle = idleMsFor(ci);
       const every = idle > 0 ? Math.max(60e3, Math.floor(idle / 4)) : 3600e3;
@@ -540,9 +554,9 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
       return ctx;
     }
 
-    // Not signed in: your home network may be allowed through anyway.
-    if (!ci.remote && !limits().requireLoginLan) { ctx.authed = true; ctx.bypass = true; return ctx; }
-    if (!ci.remote && trustedCount && inNets(trustedNets, ci.peer)) { ctx.authed = true; ctx.bypass = true; return ctx; }
+    // Not signed in: your home network may be allowed through anyway (to look, not to change, when locked).
+    if (!ci.remote && !limits().requireLoginLan) { ctx.authed = true; ctx.bypass = true; setEdit(); return ctx; }
+    if (!ci.remote && trustedCount && inNets(trustedNets, ci.peer)) { ctx.authed = true; ctx.bypass = true; setEdit(); return ctx; }
     if (isPublic) return ctx;
 
     if (rawPath.startsWith('/api/')) {

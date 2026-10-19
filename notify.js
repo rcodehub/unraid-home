@@ -55,7 +55,16 @@ function post(url, { headers = {}, body, timeout = 8000 }) {
   });
 }
 
-module.exports = function createNotify({ events, selected, title }) {
+module.exports = function createNotify({ events, selected, title, options }) {
+  // Read settings through the Settings page when it is available, falling back to the container variable.
+  const cfg = (k) => (options && options.BY_KEY.has(k) ? String(options.get(k) === undefined || options.get(k) === null ? '' : options.get(k)) : env(k)).trim();
+  /*
+   * The channels are rebuilt from the current settings every time they are used, not captured once, so
+   * changing an alert setting on the Settings page works straight away. Building them is just making a few
+   * closures, so doing it per send costs nothing worth measuring.
+   */
+  function build() {
+  const env = cfg; // everything below resolves through the Settings page first
   const ch = {};
   const ntfy = env('NOTIFY_NTFY_URL');
   if (ntfy) {
@@ -104,7 +113,11 @@ module.exports = function createNotify({ events, selected, title }) {
     );
   }
 
-  const channels = () => Object.keys(ch);
+  return ch;
+  }
+
+  const channelsNow = build;
+  const channels = () => Object.keys(build());
   const defaults = () => {
     const forced = env('NOTIFY_EVENTS');
     if (forced) return forced.split(/[\s,;]+/).filter((x) => BY_ID.has(x));
@@ -126,9 +139,12 @@ module.exports = function createNotify({ events, selected, title }) {
   const recent = new Map();
   const sent = [];
   let warnedFlood = 0;
-  async function deliver(m) {
+  // `only` limits delivery to one channel, which is what the per-channel Test buttons use.
+  async function deliver(m, only) {
     const out = {};
-    await Promise.all(Object.entries(ch).map(async ([name, fn]) => {
+    const ch = channelsNow();
+    if (only && !ch[only]) return { [only]: { ok: false, error: 'That alert channel is not set up yet. Fill its settings in and save first.' } };
+    await Promise.all(Object.entries(ch).filter(([name]) => !only || name === only).map(async ([name, fn]) => {
       try { out[name] = await fn(m); } catch (err) { out[name] = { ok: false, error: err.message }; }
       if (!out[name].ok) console.error(`notify: ${name} failed (${out[name].error || out[name].status})`);
     }));
@@ -153,9 +169,15 @@ module.exports = function createNotify({ events, selected, title }) {
 
   return {
     channels, catalog: CATALOG, chosen: () => [...chosen()],
-    async test() {
-      if (!channels().length) return {};
-      return deliver({ type: 'test', prio: 3, title: `${title() || 'Server Home'}: test alert`, body: 'If you can read this, alerts from Server Home reach you.', time: new Date().toISOString() });
+    // test() sends to every channel; test('email') sends to one.
+    async test(only) {
+      if (!only && !channels().length) return {};
+      return deliver({
+        type: 'test', prio: 3,
+        title: `${title() || 'Server Home'}: test alert`,
+        body: `If you can read this, ${only ? `${only} alerts` : 'alerts'} from Server Home reach you.`,
+        time: new Date().toISOString(),
+      }, only);
     },
   };
 };

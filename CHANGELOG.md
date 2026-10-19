@@ -123,3 +123,31 @@ Changed
   place for settings. Anything 1.3.0 wrote into `settings.json` is moved across automatically on start.
 - The optional `/config/server-home.env` file still works and now accepts every option in the schema, but
   the Settings page is the easier route.
+
+## 1.4.1 — 2026-10-19
+
+Fixed
+- Alert settings changed on the Settings page took effect only after a container restart: the channels were
+  built once at start. They are now read from the current settings each time, so saving an alert setting
+  works straight away.
+
+Changed
+- Settings > Alerts lists email first, and each channel has its own **Send test** button. The button is only
+  enabled once that channel is actually set up and saved, since the server is what sends the message.
+- The container icon in both Unraid templates now points at the Unraid-CA-Apps repository.
+
+## 1.4.2 — 2026-10-19
+
+Fixed — this one could lock you out
+- Turning on the page lock (`READ_ONLY`) from the Settings page used to block the Settings page as well, and
+  because page settings win over the container's variables, changing `READ_ONLY` in the Unraid template
+  would not have undone it either. The lock now means "signing in is required before anything can be
+  changed": a signed-in visitor can always edit and can always turn it off again. It has no effect when the
+  login is off, and the page refuses to set it in that case rather than creating a dead end.
+- A locked page now says "Locked — sign in to make changes" with a link, instead of silently hiding Edit.
+- The login page bounced you straight back when your home network needed no login, so signing in
+  deliberately was impossible. That made the password, the authenticator and the unlock unreachable on a
+  default setup. It now shows the form unless you are genuinely signed in.
+
+Changed
+- The setting is now called "Require signing in before anything can be changed" rather than "Lock the page".

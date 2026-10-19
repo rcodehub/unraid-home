@@ -8,7 +8,10 @@ const codeBox = document.getElementById('code');
 
 // Already signed in (or login is off)? Go straight to the page.
 fetch('api/session').then((r) => r.json()).then((s) => {
-  if (!s.auth || s.authed) { location.replace('./'); return; }
+  // Bounce back only when really signed in. Being let through because your home network needs no login
+  // still has to allow signing in deliberately — that is how you reach the password, the authenticator
+  // and an unlock when the page is locked.
+  if (!s.auth || (s.authed && !s.bypass)) { location.replace('./'); return; }
   if (s.totp) {
     document.getElementById('code-row').hidden = false;
     document.getElementById('login-hint').hidden = false;

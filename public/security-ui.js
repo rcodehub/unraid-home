@@ -74,7 +74,7 @@ function securityBox(d) {
       let bad = false;
       let text;
       try {
-        const r = await api('POST', 'api/notify/test');
+        const r = await api('POST', 'api/notify/test', {});
         text = Object.entries(r.results).map(([k, v]) => `${k}: ${v}`).join('\n');
         bad = Object.values(r.results).some((v) => v !== 'sent');
       } catch (e) { text = e.message; bad = true; }

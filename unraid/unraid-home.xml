@@ -13,7 +13,7 @@
   <Category>Tools: Productivity:</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/rcodehub/unraid-home/main/unraid/unraid-home.xml</TemplateURL>
-  <Icon>https://raw.githubusercontent.com/rcodehub/unraid-home/main/public/pwa/icon-192.png</Icon>
+  <Icon>https://raw.githubusercontent.com/rcodehub/Unraid-CA-Apps/master/templates/unraid-home.png</Icon>
   <ExtraParams>--security-opt=no-new-privileges:true</ExtraParams>
   <PostArgs/>
   <CPUset/>
@@ -43,7 +43,7 @@
   <Config Name="Only containers with a WebUI" Target="ONLY_WITH_WEBUI" Default="false|true" Mode="" Description="true = hide containers that have no WebUI set in their Unraid template" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="Show Unraid link" Target="SHOW_UNRAID_LINK" Default="true|false" Mode="" Description="Add a tile for the Unraid dashboard itself" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
   <Config Name="Open in new tab" Target="OPEN_IN_NEW_TAB" Default="true|false" Mode="" Description="Open apps in a new browser tab" Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
-  <Config Name="Read-only" Target="READ_ONLY" Default="false|true" Mode="" Description="true = hide the Edit button and block changes" Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+  <Config Name="Require sign-in to change anything" Target="READ_ONLY" Default="false|true" Mode="" Description="true = the page can be looked at but not changed until you sign in with the password. Signing in lifts it, including for this setting, so it can always be undone. It has no effect while the login is turned off." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
   <Config Name="Password" Target="PASSWORD" Default="" Mode="" Description="Login password (12+ characters). Leave blank to have one generated on first start; it is printed once in this container's log and stored only as a salted hash." Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="Login on your home network" Target="REQUIRE_LOGIN_LAN" Default="false|true" Mode="" Description="false (default) = anyone who can reach this page from your home network sees it and can change it without signing in. true = they have to sign in too. Traffic from the internet always needs the login whatever this is set to. Can also be changed on the page (Edit mode > Security)." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
   <Config Name="Sign-in timeout: home network" Target="SESSION_TIMEOUT_LAN" Default="0" Mode="" Description="Minutes of not using the page before a sign-in from your home network expires. 0 (default) = never, so you are not asked again. Counted from the last time you used the page. Can also be changed on the page." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>

@@ -91,6 +91,15 @@ function render() {
   ti.hidden = !state.edit;
   if (document.activeElement !== ti) ti.value = d.title;
   $('#edit-toggle').hidden = d.readOnly || state.visitors || state.settings;
+  // Locked and not signed in: say so, and offer the one thing that lifts it.
+  const lock = $('#locked-note');
+  lock.hidden = !d.locked;
+  if (d.locked && !lock.dataset.built) {
+    lock.dataset.built = '1';
+    lock.append('Locked — ');
+    const a = el('a', 'app-pw-link', 'sign in'); a.href = 'login';
+    lock.append(a, ' to make changes.');
+  }
   $('#visitors-toggle').hidden = d.remote || state.settings || !(d.analytics && d.analytics.enabled);
   $('#visitors-toggle').setAttribute('aria-pressed', String(!!state.visitors));
   $('#settings-toggle').hidden = d.remote || d.readOnly || state.visitors;
