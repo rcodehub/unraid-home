@@ -87,8 +87,32 @@ function securityBox(d) {
     b.append(t); box.append(b, out);
   }
 
-  /* ---- two-factor ---- */
+  /* ---- signing in ---- */
   const a = d.auth || {};
+  const ses = a.session || {};
+  if (a.loginOn) {
+    box.append(el('h4', null, 'Signing in'));
+    const never = (n) => (n ? `after ${n} minutes idle` : 'never');
+    const line = el('div', 'sec-line');
+    line.append(el('span', `sec-chip${ses.requireLoginLan ? ' on' : ''}`, ses.requireLoginLan ? 'login on your network' : 'no login on your network'));
+    line.append(`Signs you out ${never(ses.lanMinutes)} at home and ${never(ses.remoteMinutes)} from the internet.`);
+    box.append(line);
+    const hint = el('p', 'hint');
+    hint.append('Change these under ');
+    const lk = el('a', 'app-pw-link', 'Settings → Signing in and access'); lk.href = '#';
+    lk.addEventListener('click', (e) => { e.preventDefault(); toggleSettings(true); setState.group = 'security'; render(); });
+    hint.append(lk, '.');
+    box.append(hint);
+    if (!a.signedIn) {
+      const si = el('p', 'hint');
+      si.append('You are not signed in (your network does not require it). ');
+      const link = el('a', 'app-pw-link', 'Sign in'); link.href = 'login';
+      si.append(link, ' to change the password or set up an authenticator.');
+      box.append(si);
+    }
+  }
+
+  /* ---- two-factor ---- */
   const tfa = a.totp || {};
   if (a.enabled) {
     box.append(el('h4', null, 'Authenticator sign-in'));

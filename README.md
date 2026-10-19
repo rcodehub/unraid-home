@@ -6,7 +6,7 @@ A lightweight, self-populating homepage for an [Unraid](https://unraid.net) serv
 
 It is one small Node.js process (no database, no npm dependencies) that stores everything in one folder, `/config`.
 
-**Contents:** [What it does](#what-it-does) · [Requirements](#requirements) · [Install](#install-on-unraid) · [First start](#first-start) · [Using the homepage](#using-the-homepage) · [Features in detail](#features-in-detail) · [Cloudflare and internet access](#cloudflare-and-internet-access) · [Security](#security) · [All settings](#all-settings) · [Updating](#updating-and-versions) · [Troubleshooting](#troubleshooting) · [Developing](#developing-on-a-pc)
+**Contents:** [What it does](#what-it-does) · [Settings page](#settings-page) · [Requirements](#requirements) · [Install](#install-on-unraid) · [First start](#first-start) · [Using the homepage](#using-the-homepage) · [Features in detail](#features-in-detail) · [Cloudflare and internet access](#cloudflare-and-internet-access) · [Security](#security) · [All settings](#all-settings) · [Updating](#updating-and-versions) · [Troubleshooting](#troubleshooting) · [Developing](#developing-on-a-pc)
 
 ## What it does
 
@@ -148,7 +148,7 @@ Also in Edit mode:
 - Uploaded backgrounds are stored in `/config/backgrounds/` (PNG, JPEG, WebP or GIF up to 8 MB). Deleting a theme doesn't delete its image file.
 - Themes live in `settings.json` (`"themes"`, `"theme"`, `"mode"`), so they survive updates like everything else. Custom CSS can load images from other sites, so only paste CSS you trust; with `READ_ONLY=true` the Theme panel is hidden (the dark-mode button still works).
 
-### The config file
+### The settings file (optional)
 
 Every container is recorded in `/config/settings.json` (Unraid: `/mnt/user/appdata/unraid-home/settings.json`) the first time it's seen, keyed by container name:
 
@@ -187,6 +187,24 @@ You can also set Docker labels on a container (Unraid: *Edit container → Advan
 --label homepage.group=Media --label homepage.name="Plex Media Server"
 --label homepage.hide=true
 ```
+
+## Settings page
+
+Everything the container can be configured with is also editable on the page: click **Settings** in the header (home network only). Options are grouped — the page, which apps appear, signing in and access, reaching apps from the internet, alerts, Nginx Proxy Manager, Cloudflare, visitor history, server information — and every one has a plain-English label and an explanation of what it does. Rarely-needed options are behind **Show advanced settings** in each group.
+
+**Where a setting comes from**, highest priority first:
+
+1. What you set on the Settings page — kept in `/config/options.json`
+2. The container variable from the Unraid template
+3. The built-in default
+
+**On the very first start** every variable your template actually sets is copied into `options.json`, so the Settings page opens showing the configuration you already have rather than a page of defaults. From then on the page is in charge: editing the template again will not override something you changed on the page. **Reset** next to any setting forgets the page's value and hands that one setting back to the variable (or the default). A setting still coming from the template is marked *from the container*.
+
+**Taking effect.** Most settings apply on the next request — change the title, the country filter or a Cloudflare token and it is live. A few are read once when the container starts: those are marked *needs a restart* and listed in a notice at the top after you save them.
+
+**Secrets** (tokens, webhook addresses, the NPM and SMTP passwords) are stored in `options.json` with the same 0600 permissions as the other private files in `/config`, and are never sent to the browser — the page is only told whether one is set, and you can replace or clear it. The **login password is deliberately not there**: it has its own *Change password* flow and is only ever stored as a hash.
+
+`options.json` is not part of Export settings, so a settings backup never contains your tokens.
 
 ## Features in detail
 
@@ -317,7 +335,9 @@ The page has a login and a set of hardening measures that apply whether or not y
 
 - **Password** — set the `PASSWORD` variable (12+ characters), or leave it blank: on first start a random password is generated and printed **once** in the container log (Unraid: Docker tab → unraid-home → Logs). It is stored in `/config/auth.json` as a salted **scrypt hash**, never as readable text or a reversible encryption (there's nothing to decrypt, so there's no key to steal). The file is mode 600. Lost it? Delete `auth.json`, restart, and a new one is generated. Set `PASSWORD` and it takes over (and can't be changed from the page).
 - **Change password** — in Edit mode, from your home network. Changing it signs every other device out.
-- **Sessions** — signed, HttpOnly, SameSite=Strict cookies (Secure when you're on https). They last `SESSION_HOURS` (default 24, extended while you use the page) and never longer than `MAX_SESSION_DAYS` (default 7). The signing key is generated into `/config/session.key`.
+- **Who has to sign in** — by default **your home network does not**: anyone who can reach the page on your LAN sees it and can change it without a login, which is how most homepages work. Traffic from the internet always needs the login, whatever you set. Turn `REQUIRE_LOGIN_LAN=true` (or tick *Ask for the login on my home network too* in Edit mode → Security) to require it at home as well. You can always sign in deliberately even when it isn't required — that is how you change the password or set up an authenticator.
+- **How long a sign-in lasts** — two idle timeouts, in minutes, with **0 meaning never**: `SESSION_TIMEOUT_LAN` (default **0**, never) and `SESSION_TIMEOUT_REMOTE` (default **30**). Both are also editable in Edit mode → Security, and the page's setting wins over the variable. They are *idle* timeouts counted from the last time you used the page, so a tab you keep using never signs you out. Which one applies is decided per request from where that request comes from, so a session started at home does not become an unlimited session for someone using the cookie from the internet. `MAX_SESSION_DAYS` (7) caps the total life of a session that has a timeout; it does not apply when the timeout is 0. The old single `SESSION_HOURS` still works if you have it set, and then decides both.
+- **Sessions** — signed, HttpOnly, SameSite=Lax cookies (Secure when you're on https). The signing key is generated into `/config/session.key`. Changing the password signs every device out.
 - **Brute-force protection** — `LOGIN_MAX_ATTEMPTS` (5) wrong passwords within `LOGIN_WINDOW_MINUTES` (15) lock that address out for `LOGIN_LOCKOUT_MINUTES` (15); each repeat doubles the lockout, up to a day. The correct password still works while an address is locked out (and clears the lockout), but a locked-out address may only try once every 10 seconds, so guessing isn't any faster. Set `LOCKOUT_ALLOWS_PASSWORD=false` for a hard lockout that refuses even the right password until it ends. If many different addresses are guessing at once, logins are throttled for everyone to one attempt every couple of seconds. All requests are also rate limited per address (`RATE_LIMIT_PER_MIN`, 600), `/api/health` included. Lockouts count per IPv4 address and per IPv6 **/64**, so an attacker who has a whole IPv6 block can't use a fresh address for each guess. Failures and lockouts appear in the container log.
 - **`TRUSTED_NETS`** — optional list of LAN addresses/CIDRs (e.g. `192.168.1.0/24`) that skip the login. It never applies to traffic that arrived through a tunnel or reverse proxy, even though that traffic comes from a private address.
 - **`AUTH=off`** — turns the login off. Only do that if something else already protects the page.
@@ -382,7 +402,7 @@ Nothing else. No images, no exec, no volumes, no `/info`, no events.
 ### What else is hardened
 
 - **Response headers** on everything: a strict Content-Security-Policy (scripts only from the app itself, no framing, no plugins), `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, Cross-Origin-Opener/Resource-Policy, a locked-down Permissions-Policy, `X-Robots-Tag: noindex`, and HSTS when you're on https.
-- **Cross-site request protection**: changes must be `application/json`, come from the page's own origin, and the session cookie is SameSite=Strict. Requests that a browser marks as cross-site are refused.
+- **Cross-site request protection**: changes must be `application/json`, come from the page's own origin, and the session cookie is SameSite=Lax. Requests that a browser marks as cross-site are refused. (Lax rather than Strict so that arriving from a Cloudflare Access login, or any link from another site, doesn't drop your session and send you back to the login page; the origin check and the JSON requirement are what actually stop cross-site writes.)
 - **`ALLOWED_HOSTS`** (optional) — only answer to the host names you list; blocks DNS-rebinding tricks.
 - **Connection limits**: header size and timeouts are capped, request bodies and uploads are size-limited (uploads are checked by their real file signature), and only generated file names can be read from `/config/backgrounds`.
 - **Container**: the Unraid template adds `--security-opt=no-new-privileges`. If you want a read-only root filesystem too, add `--read-only --tmpfs /tmp` to Extra Parameters (the app only writes to `/config`).
@@ -394,6 +414,9 @@ Nothing else. No images, no exec, no volumes, no `/info`, no events.
 ## All settings
 
 Every option is a **container variable** (in the Unraid template: *Docker → unraid-home → Edit*). All are optional. Anything that can also be changed on the page is marked; the page's value wins over the variable.
+
+Every one of these is also editable on the **Settings page** (see above), which is usually easier than
+editing the template. A value set there wins over the variable.
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -416,11 +439,14 @@ Every option is a **container variable** (in the Unraid template: *Docker → un
 | `PASSWORD` | *(generated)* | Login password, 12+ characters (then it can't be changed from the page) |
 | `AUTH` | `on` | `off` disables the login |
 | `REMOTE_READ_ONLY` | `true` | Editing only from the LAN, not through a tunnel/proxy |
-| `TRUSTED_NETS` | *(blank)* | LAN ranges that skip the login, e.g. `192.168.1.0/24` |
+| `TRUSTED_NETS` | *(blank)* | LAN ranges that skip the login even when `REQUIRE_LOGIN_LAN=true`, e.g. `192.168.1.0/24` |
 | `GEO_ALLOW` / `GEO_BLOCK` | *(blank)* | Country codes, comma-separated (needs Cloudflare) |
 | `ALLOWED_HOSTS` | *(blank)* | Host names the page may be opened by |
 | `TRUST_PROXY` | `true` | Believe `CF-Connecting-IP` / `X-Forwarded-*` from private addresses. Turning it **off** doesn't make proxied traffic local: it still counts as remote, but with an unknown address and country (so `GEO_ALLOW` refuses it). Leave it on if you use a tunnel or proxy |
-| `SESSION_HOURS` / `MAX_SESSION_DAYS` | `24` / `7` | Session lifetime |
+| `REQUIRE_LOGIN_LAN` | `false` | `true` = your home network must sign in too (the internet always must). Also set on the page |
+| `SESSION_TIMEOUT_LAN` | `0` | Minutes idle before a sign-in from your network expires; `0` = never. Also set on the page |
+| `SESSION_TIMEOUT_REMOTE` | `30` | Minutes idle before a sign-in from the internet expires; `0` = never. Also set on the page |
+| `MAX_SESSION_DAYS` | `7` | Longest a session with a timeout can live; ignored when that timeout is `0` |
 | `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_MINUTES` / `LOGIN_LOCKOUT_MINUTES` | `5` / `15` / `15` | Brute-force limits |
 | `LOCKOUT_ALLOWS_PASSWORD` | `true` | `false` = a locked-out address can't sign in at all until it ends |
 | `RATE_LIMIT_PER_MIN` | `600` | Requests per address per minute |

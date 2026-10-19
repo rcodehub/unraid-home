@@ -33,7 +33,7 @@ const base = (k) => `http://127.0.0.1:${ports[k]}`;
 
 function client(origin) {
   let cookie = '';
-  return async function call(method, url, body, headers = {}) {
+  const call = async function call(method, url, body, headers = {}) {
     const h = { ...headers };
     if (cookie) h.Cookie = cookie;
     let data = body;
@@ -45,6 +45,19 @@ function client(origin) {
     let json = null; try { json = JSON.parse(text); } catch { /* not json */ }
     return { status: r.status, json, text, headers: r.headers };
   };
+  call.cookie = () => cookie;
+  return call;
+}
+
+// Re-sign a session cookie with its last-used time moved back, so an idle timeout can be tested without
+// waiting. The signing key is the one the server generated in /config, so this is a genuine session.
+function ageCookie(cookie, dir, ms) {
+  const key = Buffer.from(fs.readFileSync(path.join(dir, 'session.key'), 'utf8').trim(), 'base64');
+  const [body] = cookie.slice(cookie.indexOf('=') + 1).split('.');
+  const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
+  claims.rf -= ms;
+  const next = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  return `uh_session=${next}.${crypto.createHmac('sha256', key).update(next).digest('base64url')}`;
 }
 
 test('start everything', async () => {
@@ -56,9 +69,9 @@ test('start everything', async () => {
   start('server.js', { ...common, PORT: String(ports.open), AUTH: 'off', CONFIG_DIR: path.join(tmp, 'open'), REMOTE_DOMAIN: 'example.com',
     NPM_URL: 'http://127.0.0.1:18605', NPM_USER: 'admin@example.com', NPM_PASSWORD: 'changeme',
     CLOUDFLARE_API_BASE: 'http://127.0.0.1:18606/client/v4', CLOUDFLARE_API_TOKEN: 'testtoken', CLOUDFLARE_ACCOUNT_ID: 'acc', CLOUDFLARE_TUNNEL_ID: 't1' });
-  start('server.js', { ...common, PORT: String(ports.auth), PASSWORD: PW, CONFIG_DIR: path.join(tmp, 'auth'), NOTIFY_WEBHOOK_URL: 'http://127.0.0.1:18607/hook' });
+  start('server.js', { ...common, PORT: String(ports.auth), PASSWORD: PW, REQUIRE_LOGIN_LAN: 'true', CONFIG_DIR: path.join(tmp, 'auth'), NOTIFY_WEBHOOK_URL: 'http://127.0.0.1:18607/hook' });
   await waitFor(`${base('open')}/api/health`);
-  start('server.js', { ...common, PORT: String(ports.tfa), PASSWORD: PW, CONFIG_DIR: path.join(tmp, 'tfa') });
+  start('server.js', { ...common, PORT: String(ports.tfa), PASSWORD: PW, REQUIRE_LOGIN_LAN: 'true', CONFIG_DIR: path.join(tmp, 'tfa') });
   await waitFor(`${base('auth')}/api/health`);
   await waitFor(`${base('tfa')}/api/health`);
 });
@@ -177,7 +190,7 @@ test('TRUST_PROXY=off still treats proxied traffic as remote (fails closed)', as
 });
 
 test('a flood of IPv6 addresses in one /64 cannot dodge the lockout', async () => {
-  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PASSWORD: PW, PORT: '18633', CONFIG_DIR: path.join(tmp, 'v6'), LOGIN_MAX_ATTEMPTS: '3' });
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PASSWORD: PW, REQUIRE_LOGIN_LAN: 'true', PORT: '18633', CONFIG_DIR: path.join(tmp, 'v6'), LOGIN_MAX_ATTEMPTS: '3' });
   await waitFor('http://127.0.0.1:18633/api/health');
   const c = client('http://127.0.0.1:18633');
   const addr = (n) => ({ 'X-Forwarded-For': `2001:db8:abcd:1234::${n.toString(16)}` });
@@ -188,6 +201,114 @@ test('a flood of IPv6 addresses in one /64 cannot dodge the lockout', async () =
   // a different /64 is unaffected
   const other = await c('POST', '/api/login', { password: 'wrong-wrong-wrong' }, { 'X-Forwarded-For': '2001:db8:abcd:9999::5' });
   assert.equal(other.status, 401);
+});
+
+test('settings: seeded from the template, changed on the page, reset back again', async () => {
+  const dir = path.join(tmp, 'opts');
+  start('server.js', {
+    DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18642', CONFIG_DIR: dir,
+    TITLE: 'From The Template', GEO_BLOCK: 'CN,RU', NOTIFY_SMTP_PASSWORD: 'app-password-here',
+  });
+  await waitFor('http://127.0.0.1:18642/api/health');
+  const c = client('http://127.0.0.1:18642');
+
+  // first start copied what the template set into options.json
+  const seeded = JSON.parse(fs.readFileSync(path.join(dir, 'options.json'), 'utf8')).options;
+  assert.equal(seeded.TITLE, 'From The Template');
+  assert.equal(seeded.GEO_BLOCK, 'CN,RU');
+  assert.equal((fs.statSync(path.join(dir, 'options.json')).mode & 0o777).toString(8), '600');
+
+  const all = (await c('GET', '/api/options')).json;
+  const find = (k) => all.groups.flatMap((g) => g.options).find((o) => o.key === k);
+  assert.ok(all.groups.length >= 8, 'settings should be grouped');
+  assert.ok(all.groups.every((g) => g.title && g.options.length), 'every group needs a title and options');
+  assert.ok(all.groups.flatMap((g) => g.options).every((o) => o.label && o.type), 'every option needs a label and a type');
+  assert.equal(find('TITLE').value, 'From The Template');
+  assert.equal(find('SHOW_STOPPED').source, 'default');
+  assert.equal(find('PASSWORD'), undefined, 'the login password is not a settings-page option');
+
+  // secrets are never sent to the browser, only whether one is set
+  const pwOpt = find('NOTIFY_SMTP_PASSWORD');
+  assert.equal(pwOpt.secret, true);
+  assert.equal(pwOpt.value, null);
+  assert.equal(pwOpt.isSet, true);
+  assert.ok(!JSON.stringify(all).includes('app-password-here'), 'a stored secret must not reach the page');
+
+  // a change on the page takes effect without a restart
+  const put = await c('PUT', '/api/options', { options: { TITLE: 'From The Page', SHOW_STOPPED: false, ANALYTICS: false } });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.json.needsRestart, ['ANALYTICS']);
+  assert.equal((await c('GET', '/api/home')).json.title, 'From The Page');
+
+  // reset hands the setting back to the container variable
+  assert.equal((await c('PUT', '/api/options', { options: { TITLE: null } })).status, 200);
+  assert.equal((await c('GET', '/api/home')).json.title, 'From The Template');
+
+  // bad values are refused rather than stored
+  assert.equal((await c('PUT', '/api/options', { options: { NOT_A_SETTING: 1 } })).status, 400);
+  assert.equal((await c('PUT', '/api/options', { options: { ANALYTICS_IP_MODE: 'sideways' } })).status, 400);
+
+  // numbers are clamped to the range the schema gives them
+  await c('PUT', '/api/options', { options: { RATE_LIMIT_PER_MIN: 999999999 } });
+  assert.equal((await c('GET', '/api/options')).json.groups.flatMap((g) => g.options).find((o) => o.key === 'RATE_LIMIT_PER_MIN').value, 100000);
+
+  // and settings are not readable over the internet
+  assert.equal((await c('GET', '/api/options', undefined, { 'X-Forwarded-For': '203.0.113.6' })).status, 403);
+});
+
+test('home network needs no login by default; the internet always does', async () => {
+  const dir = path.join(tmp, 'lanopen');
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18640', CONFIG_DIR: dir, PASSWORD: PW });
+  await waitFor('http://127.0.0.1:18640/api/health');
+  const c = client('http://127.0.0.1:18640');
+  // straight from the LAN: in, with no cookie at all
+  const home = await c('GET', '/api/home');
+  assert.equal(home.status, 200);
+  assert.equal(home.json.auth.signedIn, false);
+  assert.equal(home.json.auth.loginOn, true);
+  assert.equal(home.json.auth.session.requireLoginLan, false);
+  assert.equal(home.json.auth.session.lanMinutes, 0);
+  assert.equal(home.json.auth.session.remoteMinutes, 30);
+  // through a proxy: still needs the login
+  assert.equal((await c('GET', '/api/home', undefined, { 'X-Forwarded-For': '203.0.113.4' })).status, 401);
+
+  // turning it on from the Settings page takes effect at once, and then the LAN needs a login too
+  assert.equal((await c('PUT', '/api/options', { options: { REQUIRE_LOGIN_LAN: true, SESSION_TIMEOUT_LAN: 120 } })).status, 200);
+  const anon = client('http://127.0.0.1:18640');
+  assert.equal((await anon('GET', '/api/home')).status, 401);
+  assert.equal((await anon('POST', '/api/login', { password: PW })).status, 200);
+  const inHome = (await anon('GET', '/api/home')).json;
+  assert.equal(inHome.auth.signedIn, true);
+  assert.equal(inHome.auth.session.lanMinutes, 120);
+
+  // and back off again
+  assert.equal((await anon('PUT', '/api/options', { options: { REQUIRE_LOGIN_LAN: null, SESSION_TIMEOUT_LAN: null } })).status, 200);
+  assert.equal((await client('http://127.0.0.1:18640')('GET', '/api/home')).status, 200);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'options.json'), 'utf8')).options;
+  assert.ok(!('REQUIRE_LOGIN_LAN' in saved), 'a reset setting should fall back to the container variable');
+});
+
+test('a session times out on the internet but not on the home network', async () => {
+  // 1 minute from the internet, never on the LAN; the cookie is issued once and judged per request
+  start('server.js', {
+    DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18641', CONFIG_DIR: path.join(tmp, 'sess'),
+    PASSWORD: PW, REQUIRE_LOGIN_LAN: 'true', SESSION_TIMEOUT_LAN: '0', SESSION_TIMEOUT_REMOTE: '1',
+  });
+  await waitFor('http://127.0.0.1:18641/api/health');
+  const c = client('http://127.0.0.1:18641');
+  assert.equal((await c('POST', '/api/login', { password: PW })).status, 200);
+  const cookie = c.cookie();
+  assert.match(cookie, /^uh_session=/);
+
+  const call = (headers) => fetch('http://127.0.0.1:18641/api/home', { headers: { Cookie: cookie, ...headers } });
+  assert.equal((await call()).status, 200);                                            // LAN: fine
+  assert.equal((await call({ 'X-Forwarded-For': '203.0.113.8' })).status, 200);        // internet: fresh, fine
+
+  // the same session, but last used two minutes ago
+  const old = ageCookie(cookie, path.join(tmp, 'sess'), 2 * 60e3);
+  const aged = (headers) => fetch('http://127.0.0.1:18641/api/home', { headers: { Cookie: old, ...headers } });
+  assert.equal((await aged({ 'X-Forwarded-For': '203.0.113.8' })).status, 401, 'an idle internet session should expire');
+  assert.equal((await aged()).status, 200, 'the same session should still work on the home network');
 });
 
 test('connection status reports Nginx Proxy Manager and Cloudflare', async () => {

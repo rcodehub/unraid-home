@@ -38,23 +38,53 @@ const CSP = [
   "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'", "object-src 'none'",
 ].join('; ');
 
-module.exports = function createSecurity({ configDir, readOnly, events, analytics }) {
-  const S = {
-    authOn: !/^(0|false|off|no|none|disabled)$/i.test(env('AUTH', 'on')),
-    trustProxy: bool('TRUST_PROXY', true),
-    sessionMs: num('SESSION_HOURS', 24, 0.1) * 3600e3,
-    maxSessionMs: num('MAX_SESSION_DAYS', 7, 0.1) * 864e5,
-    remoteReadOnly: bool('REMOTE_READ_ONLY', true),
-    maxFails: Math.max(1, Math.floor(num('LOGIN_MAX_ATTEMPTS', 5, 1))),
-    failWindowMs: num('LOGIN_WINDOW_MINUTES', 15, 1) * 60e3,
-    lockMs: num('LOGIN_LOCKOUT_MINUTES', 15, 1) * 60e3,
-    lockAllowsPassword: bool('LOCKOUT_ALLOWS_PASSWORD', true), // the right password still gets in while locked out
-    lockedTryMs: 10e3,                                          // ...but a locked-out address may only try once per 10 s
-    rateLimit: Math.floor(num('RATE_LIMIT_PER_MIN', 600, 10)),
-    geoAllow: new Set(list(env('GEO_ALLOW', '')).map((c) => c.toUpperCase())),
-    geoBlock: new Set(list(env('GEO_BLOCK', '')).map((c) => c.toUpperCase())),
-    allowedHosts: new Set(list(env('ALLOWED_HOSTS', '')).map((h) => h.toLowerCase())),
+const isSet = (k) => process.env[k] !== undefined && process.env[k] !== '';
+
+module.exports = function createSecurity({ configDir, readOnly, events, analytics, options }) {
+  /*
+   * Everything here is read through options.js when it is used, not captured at start, so a change on the
+   * Settings page applies to the next request. The two exceptions are marked `restart` in the schema:
+   * whether there is a login at all (AUTH) and the trusted networks list, which builds a lookup table once.
+   *
+   * SESSION_HOURS was the old single lifetime. If someone still has it set and has not set either of the
+   * new timeouts, it decides both, so an existing container behaves as it did before.
+   */
+  const legacyMin = isSet('SESSION_HOURS') ? num('SESSION_HOURS', 24, 0.01) * 60 : null;
+  const setOnPage = (k) => options && options.source(k) === 'page';
+  const sessionMinutes = (k, fallback) => {
+    if (setOnPage(k) || isSet(k) || legacyMin === null) return options ? options.num(k) : fallback;
+    return legacyMin;
   };
+  // Country and host lists are short, but they are read on every request, so cache the parsed Set and
+  // rebuild it only when the text behind it changes.
+  const setCache = new Map();
+  const listSet = (k, fn) => {
+    const raw = options ? options.str(k) : env(k, '');
+    const hit = setCache.get(k);
+    if (hit && hit.raw === raw) return hit.set;
+    const built = new Set(list(raw).map(fn));
+    setCache.set(k, { raw, set: built });
+    return built;
+  };
+  const S = {
+    authOn: options ? options.bool('AUTH') : !/^(0|false|off|no|none|disabled)$/i.test(env('AUTH', 'on')),
+    lockedTryMs: 10e3, // a locked-out address may only try once per 10 s
+    get trustProxy() { return options ? options.bool('TRUST_PROXY') : bool('TRUST_PROXY', true); },
+    get requireLoginLan() { return options ? options.bool('REQUIRE_LOGIN_LAN') : bool('REQUIRE_LOGIN_LAN', false); },
+    get lanMinutes() { return sessionMinutes('SESSION_TIMEOUT_LAN', 0); },
+    get remoteMinutes() { return sessionMinutes('SESSION_TIMEOUT_REMOTE', 30); },
+    get maxSessionMs() { return (options ? options.num('MAX_SESSION_DAYS') : num('MAX_SESSION_DAYS', 7, 0.1)) * 864e5; },
+    get remoteReadOnly() { return options ? options.bool('REMOTE_READ_ONLY') : bool('REMOTE_READ_ONLY', true); },
+    get maxFails() { return Math.max(1, Math.floor(options ? options.num('LOGIN_MAX_ATTEMPTS') : num('LOGIN_MAX_ATTEMPTS', 5, 1))); },
+    get failWindowMs() { return (options ? options.num('LOGIN_WINDOW_MINUTES') : num('LOGIN_WINDOW_MINUTES', 15, 1)) * 60e3; },
+    get lockMs() { return (options ? options.num('LOGIN_LOCKOUT_MINUTES') : num('LOGIN_LOCKOUT_MINUTES', 15, 1)) * 60e3; },
+    get lockAllowsPassword() { return options ? options.bool('LOCKOUT_ALLOWS_PASSWORD') : bool('LOCKOUT_ALLOWS_PASSWORD', true); },
+    get rateLimit() { return Math.floor(options ? options.num('RATE_LIMIT_PER_MIN') : num('RATE_LIMIT_PER_MIN', 600, 10)); },
+    get geoAllow() { return listSet('GEO_ALLOW', (c) => c.toUpperCase()); },
+    get geoBlock() { return listSet('GEO_BLOCK', (c) => c.toUpperCase()); },
+    get allowedHosts() { return listSet('ALLOWED_HOSTS', (h) => h.toLowerCase()); },
+  };
+  const locked = () => (typeof readOnly === 'function' ? readOnly() : readOnly);
   // The activity log keeps the last few hundred events for the page; the analytics store keeps the long
   // history behind the dashboard. Activity-log entries that matter for history are mirrored into it.
   const TRACKED = {
@@ -360,12 +390,26 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
   const b64u = (b) => Buffer.from(b).toString('base64url');
   const mac = (s) => crypto.createHmac('sha256', secret).update(s).digest('base64url');
 
+  /*
+   * Session lifetime. The two timeouts (home network and internet) are idle timeouts: they count from the
+   * last time the session was used, not from when you signed in, so an open tab you keep using never logs
+   * you out. Which one applies is decided per request, by where the request is coming from right now --
+   * so a session started at home does not become an unlimited session for someone who takes the cookie and
+   * uses it from the internet.
+   *
+   * The cookie itself is kept for as long as the most generous of the two allows; the server, not the
+   * browser, decides whether a session is still good.
+   */
+  const limits = () => ({ lanMs: S.lanMinutes * 60e3, remoteMs: S.remoteMinutes * 60e3, requireLoginLan: S.requireLoginLan });
+  const idleMsFor = (ci) => { const l = limits(); return ci.remote ? l.remoteMs : l.lanMs; };
+
   function issue(iat) {
     const now = Date.now();
     const start = iat || now;
-    const exp = Math.min(now + S.sessionMs, start + S.maxSessionMs);
-    const body = b64u(JSON.stringify({ iat: start, rf: now, exp, t: pwTag }));
-    return { token: `${body}.${mac(body)}`, maxAge: Math.max(0, Math.floor((exp - now) / 1000)) };
+    const l = limits();
+    const longest = (l.lanMs === 0 || l.remoteMs === 0) ? 400 * 864e5 : Math.min(S.maxSessionMs, Math.max(l.lanMs, l.remoteMs));
+    const body = b64u(JSON.stringify({ iat: start, rf: now, t: pwTag }));
+    return { token: `${body}.${mac(body)}`, maxAge: Math.max(0, Math.floor(longest / 1000)) };
   }
 
   function cookieFrom(req) {
@@ -376,7 +420,7 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     return '';
   }
 
-  function readSession(req) {
+  function readSession(req, ci) {
     if (!secret || !pw) return null;
     const tok = cookieFrom(req);
     const dot = tok.indexOf('.');
@@ -386,12 +430,19 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
     let s;
     try { s = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); } catch { return null; }
-    if (!s || s.t !== pwTag || !(s.exp > Date.now()) || !(s.iat + S.maxSessionMs > Date.now())) return null;
+    if (!s || s.t !== pwTag) return null;
+    const now = Date.now();
+    const rf = Number(s.rf) || Number(s.iat) || 0;
+    const idle = idleMsFor(ci);
+    if (idle > 0) {
+      if (!(rf + idle > now)) return null;                       // idle for too long
+      if (!(Number(s.iat) + S.maxSessionMs > now)) return null;  // and never beyond the absolute cap
+    } else if (s.exp && !(s.exp > now)) return null;             // a cookie from an older version
     return s;
   }
 
   function setCookie(res, ci, value, maxAge) {
-    const attrs = [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
+    const attrs = [`${SESSION_COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${maxAge}`];
     if (ci.secure) attrs.push('Secure');
     res.setHeader('Set-Cookie', attrs.join('; '));
   }
@@ -471,19 +522,27 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     }
 
     const ctx = { ip: ci.ip, remote: ci.remote, secure: ci.secure, authed: false, bypass: false, session: null, ci };
-    ctx.canEdit = !readOnly && !(ci.remote && S.remoteReadOnly);
+    ctx.canEdit = !locked() && !(ci.remote && S.remoteReadOnly);
 
     const isPublic = PUBLIC_FILES.has(rawPath) || PUBLIC_API.has(rawPath) || (rawPath.startsWith('/pwa/') && /^\/pwa\/[\w.-]+\.png$/.test(rawPath));
     if (!S.authOn) { ctx.authed = true; ctx.bypass = true; return ctx; }
-    if (!ci.remote && trustedCount && inNets(trustedNets, ci.peer)) { ctx.authed = true; ctx.bypass = true; return ctx; }
 
-    const sess = readSession(req);
+    // A real sign-in is checked first, so signing in deliberately always beats a bypass: that is what lets
+    // you change the password or set up an authenticator even when your home network needs no login.
+    const sess = readSession(req, ci);
     if (sess) {
       ctx.authed = true;
       ctx.session = sess;
-      if (Date.now() - sess.rf > 3600e3) { const t = issue(sess.iat); setCookie(res, ci, t.token, t.maxAge); } // slide the expiry
+      // Keep the idle window sliding. Re-issue well before the timeout runs out, and at least hourly.
+      const idle = idleMsFor(ci);
+      const every = idle > 0 ? Math.max(60e3, Math.floor(idle / 4)) : 3600e3;
+      if (Date.now() - sess.rf > every) { const t = issue(sess.iat); setCookie(res, ci, t.token, t.maxAge); }
       return ctx;
     }
+
+    // Not signed in: your home network may be allowed through anyway.
+    if (!ci.remote && !limits().requireLoginLan) { ctx.authed = true; ctx.bypass = true; return ctx; }
+    if (!ci.remote && trustedCount && inNets(trustedNets, ci.peer)) { ctx.authed = true; ctx.bypass = true; return ctx; }
     if (isPublic) return ctx;
 
     if (rawPath.startsWith('/api/')) {
@@ -686,15 +745,29 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     return false;
   }
 
-  const status = (ctx) => ({
-    enabled: S.authOn && !ctx.bypass,
-    canChangePassword: S.authOn && !ctx.bypass && pw && pw.source !== 'env' && ctx.canEdit,
-    totp: { on: !!tf, canManage: S.authOn && !ctx.bypass && ctx.canEdit, recoveryLeft: tf ? tf.recovery.length : 0 },
-  });
+  const status = (ctx) => {
+    const l = limits();
+    return {
+      enabled: S.authOn && !ctx.bypass,
+      loginOn: S.authOn,                 // a login exists, even if this visitor was let through without it
+      signedIn: ctx.authed && !ctx.bypass,
+      canChangePassword: S.authOn && !ctx.bypass && pw && pw.source !== 'env' && ctx.canEdit,
+      totp: { on: !!tf, canManage: S.authOn && !ctx.bypass && ctx.canEdit, recoveryLeft: tf ? tf.recovery.length : 0 },
+      session: {
+        requireLoginLan: l.requireLoginLan,
+        lanMinutes: Math.round(l.lanMs / 60e3),
+        remoteMinutes: Math.round(l.remoteMs / 60e3),
+        maxDays: Math.round(S.maxSessionMs / 864e5),
+        canChange: S.authOn && ctx.canEdit,
+      },
+    };
+  };
 
   const summary = () => ({
     auth: S.authOn, twofa: !!tf, geoAllow: [...S.geoAllow], geoBlock: [...S.geoBlock], trustedNets: trustedCount,
-    remoteReadOnly: S.remoteReadOnly, allowedHosts: S.allowedHosts.size,
+    remoteReadOnly: S.remoteReadOnly, allowedHosts: S.allowedHosts.size, trustProxy: S.trustProxy,
+    requireLoginLan: limits().requireLoginLan,
+    sessionMinutes: { lan: Math.round(limits().lanMs / 60e3), remote: Math.round(limits().remoteMs / 60e3) },
   });
 
   return { init, gate, handleAuthApi, status, summary, clientInfo: client, setCookie, note, track };

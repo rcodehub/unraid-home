@@ -6,8 +6,10 @@
  * Unraid template doesn't need editing (and nothing is lost when the template changes). Values in this file win
  * over container variables of the same name. Changes take effect after restarting the container.
  *
- * This is optional and advanced. Nothing creates the file; the normal place for settings is the container's
- * variables in the Unraid template. If you do create the file it is read at start.
+ * This is optional and advanced, and it is no longer the easy way: the Settings page on the homepage can
+ * change every one of these without editing a file, and what it saves wins over this file. Keep using this
+ * if you prefer configuration as a file. Nothing creates it; if it exists it is read at start, before the
+ * Settings page's own values are applied on top.
  */
 const fs = require('fs');
 const path = require('path');
@@ -42,8 +44,10 @@ const OPTIONS = [
   ['ALLOWED_HOSTS', '', 'Host names the page may be opened by, e.g. home.example.com,192.168.1.10'],
   ['TRUSTED_NETS', '', 'LAN ranges that skip the login, e.g. 192.168.1.0/24 (never applies to tunnel traffic)'],
   ['TRUST_PROXY', 'true', 'Believe CF-Connecting-IP / X-Forwarded-* from private addresses'],
-  ['SESSION_HOURS', '24', 'Session lifetime'],
-  ['MAX_SESSION_DAYS', '7', 'Longest a session can be extended'],
+  ['REQUIRE_LOGIN_LAN', 'false', 'false (default) = no login needed on your home network; the internet always needs one'],
+  ['SESSION_TIMEOUT_LAN', '0', 'Minutes of inactivity before a sign-in on your network expires; 0 = never'],
+  ['SESSION_TIMEOUT_REMOTE', '30', 'Minutes of inactivity before a sign-in from the internet expires; 0 = never'],
+  ['MAX_SESSION_DAYS', '7', 'Longest a session can last when a timeout is set (ignored when the timeout is 0)'],
   ['LOGIN_MAX_ATTEMPTS', '5', 'Wrong passwords before an address is locked out'],
   ['LOGIN_WINDOW_MINUTES', '15', 'Window those attempts are counted in'],
   ['LOGIN_LOCKOUT_MINUTES', '15', 'How long a lockout lasts'],
@@ -89,7 +93,12 @@ const OPTIONS = [
 ];
 // Not settable from the file: the file's own location and the port inside the container.
 const FIXED = new Set(['CONFIG_DIR', 'PORT']);
-const KEYS = new Set(OPTIONS.filter((o) => o.length > 1).map((o) => o[0]).concat(['TEMPLATES_DIR', 'CLOUDFLARE_API_BASE']));
+// Accept anything the settings schema knows about, so an option added there needs no change here.
+const KEYS = new Set([
+  ...OPTIONS.filter((o) => o.length > 1).map((o) => o[0]),
+  ...require('./options').BY_KEY.keys(),
+  'TEMPLATES_DIR', 'CLOUDFLARE_API_BASE', 'PASSWORD',
+]);
 
 function parse(text) {
   const vals = {};

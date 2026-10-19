@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = (s, root = document) => root.querySelector(s);
-const state = { data: null, edit: false, visitors: false, query: '', editing: null, page: '' };
+const state = { data: null, edit: false, visitors: false, settings: false, query: '', editing: null, page: '' };
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
 const POLL_MS = 15000;
 
@@ -90,9 +90,11 @@ function render() {
   const ti = $('#title-input');
   ti.hidden = !state.edit;
   if (document.activeElement !== ti) ti.value = d.title;
-  $('#edit-toggle').hidden = d.readOnly || state.visitors;
-  $('#visitors-toggle').hidden = d.remote || !(d.analytics && d.analytics.enabled);
+  $('#edit-toggle').hidden = d.readOnly || state.visitors || state.settings;
+  $('#visitors-toggle').hidden = d.remote || state.settings || !(d.analytics && d.analytics.enabled);
   $('#visitors-toggle').setAttribute('aria-pressed', String(!!state.visitors));
+  $('#settings-toggle').hidden = d.remote || d.readOnly || state.visitors;
+  $('#settings-toggle').setAttribute('aria-pressed', String(!!state.settings));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -132,6 +134,20 @@ function render() {
   const pl = $('#page-layout');
   pl.hidden = d.readOnly || !state.edit;
   pl.value = d.pageLayout || 'stacked';
+  // The Settings page takes over the page in the same way the Visitors dashboard does. Home network only.
+  if (state.settings && !d.remote && !d.readOnly) {
+    pl.hidden = true;
+    renderTabs(pages, false, order, byGroup, pageOf);
+    main.className = 'page-stacked';
+    const back = el('div', 'sec-btns');
+    const b = el('button', 'btn', '← Back to apps'); b.type = 'button';
+    b.addEventListener('click', () => toggleSettings(false));
+    back.append(b);
+    main.append(back, settingsBox(d));
+    renderStats(d);
+    return;
+  }
+
   // The Visitors dashboard is also reachable without entering Edit mode (home network only). It takes
   // over the page, so the tiles, tabs and layout picker step aside while it is open.
   if (state.visitors && !d.remote && d.analytics && d.analytics.enabled) {
@@ -942,6 +958,7 @@ $('#edit-toggle').addEventListener('click', () => {
 function toggleVisitors(on) {
   closeCopyMenu();
   state.visitors = on === undefined ? !state.visitors : on;
+  if (state.visitors) state.settings = false;
   if (state.visitors && state.edit) { // leaving Edit mode on the way in
     state.edit = false;
     $('#edit-toggle').textContent = 'Edit';
@@ -952,6 +969,21 @@ function toggleVisitors(on) {
   if (!state.visitors) load(true);
 }
 $('#visitors-toggle').addEventListener('click', () => toggleVisitors());
+function toggleSettings(on) {
+  closeCopyMenu();
+  state.settings = on === undefined ? !state.settings : on;
+  if (state.settings) {
+    state.edit = false; state.visitors = false;
+    $('#edit-toggle').textContent = 'Edit';
+    $('#edit-toggle').setAttribute('aria-pressed', 'false');
+    $('#visitors-toggle').textContent = 'Visitors';
+    setLoad(true);
+  }
+  $('#settings-toggle').textContent = state.settings ? 'Apps' : 'Settings';
+  render();
+  if (!state.settings) load(true);
+}
+$('#settings-toggle').addEventListener('click', () => toggleSettings());
 $('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
 $('#page-layout').addEventListener('change', (e) => act(async () => {
   const v = e.target.value;

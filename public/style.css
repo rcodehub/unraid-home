@@ -540,6 +540,12 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .sec-chip { padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); font-size: 12px; color: var(--text); }
 .sec-chip.on { border-color: var(--accent); color: var(--accent); }
 .sec-chip.bad { border-color: var(--danger); color: var(--danger); }
+/* .remote-box input stretches by default (it is meant for the wide address boxes), so the checkbox and
+   the small minute boxes in this panel opt out of that. */
+.sec-check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; color: var(--text); }
+.sec-check input[type=checkbox] { flex: none; width: 16px; height: 16px; min-width: 0; max-width: none; padding: 0; margin: 0; }
+.sec-num { display: inline-flex; align-items: center; gap: 6px; margin-right: 18px; font-size: 13px; }
+.sec-num input { flex: none; width: 92px; min-width: 0; max-width: none; padding: 5px 8px; }
 .sec-log { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sec-log th, .sec-log td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .sec-log th { color: var(--muted); font-weight: 600; }
@@ -602,3 +608,34 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .ctl-btn:hover, .ctl-btn[aria-expanded="true"] { color: var(--accent); border-color: var(--border); }
 .ctl-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (hover: none) { .ctl-btn { opacity: .8; } }
+
+/* ---- Settings page ---------------------------------------------------- */
+.set-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 14px; }
+.set-tab.on { border-color: var(--accent); color: var(--accent); }
+.set-dot { margin-left: 7px; background: var(--accent); color: var(--accent-text); border-radius: 999px; padding: 0 6px; font-size: 11px; }
+.set-restart { margin: 10px 0; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--warn); color: var(--text); background: color-mix(in srgb, var(--warn) 12%, var(--surface)); font-size: 13px; }
+.set-list { display: flex; flex-direction: column; gap: 2px; }
+.set-row { padding: 11px 0; border-bottom: 1px solid var(--border); }
+.set-row:last-child { border-bottom: 0; }
+.set-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.set-label { font-size: 13.5px; font-weight: 600; color: var(--text); cursor: pointer; }
+.set-tag { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
+.set-tag.changed { color: var(--accent); border-color: var(--accent); }
+.set-control { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.set-control input[type=text], .set-control input[type=password], .set-control input[type=number], .set-control select {
+  flex: none; width: 340px; max-width: 100%; min-width: 0; font: inherit; color: var(--text);
+  padding: 7px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
+}
+.set-control input[type=number] { width: 150px; }
+.set-control input:focus, .set-control select:focus { outline: 2px solid var(--accent); }
+.set-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--text); }
+.set-switch input[type=checkbox] { flex: none; width: 17px; height: 17px; min-width: 0; max-width: none; margin: 0; padding: 0; }
+.set-unit { color: var(--muted); font-size: 12px; }
+.set-help { margin: 6px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); max-width: 72ch; }
+.btn.small { padding: 4px 9px; font-size: 12px; }
+/* The save bar follows you down a long group. The list keeps room under it so the last row can always
+   be scrolled clear of it. */
+.set-list { padding-bottom: 10px; }
+.set-save { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  margin: 14px -14px -14px; padding: 12px 14px; background: var(--surface-2);
+  border-top: 1px solid var(--border); box-shadow: 0 -8px 16px -12px rgba(0,0,0,0.45); }

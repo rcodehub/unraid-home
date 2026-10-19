@@ -73,3 +73,53 @@ Fixed
 - NPM_URL is now described the same way everywhere — the Unraid template, the settings file, the panel on
   the page and the README all say it is NPM's own admin address (port 81, usually :7818), not the port NPM
   serves proxied sites on. That mix-up was the cause of the 405.
+
+## 1.3.0 — 2026-10-19
+
+Changed — read this before updating
+- **Your home network no longer needs a login by default.** Anyone who can reach the page on your LAN sees
+  it and can change it. The internet still always needs the login. Set `REQUIRE_LOGIN_LAN=true`, or tick
+  "Ask for the login on my home network too" in Edit mode > Security, to keep the old behaviour.
+- Session cookies are now `SameSite=Lax` instead of `Strict`. Strict meant that arriving from a Cloudflare
+  Access login (or any link from another site) dropped the session and sent you back to the login page.
+  Cross-site writes are still refused by the origin check and the application/json requirement.
+
+Added
+- **Separate sign-in timeouts** for your home network and the internet, in minutes, 0 meaning never:
+  `SESSION_TIMEOUT_LAN` (default 0) and `SESSION_TIMEOUT_REMOTE` (default 30). Both are idle timeouts
+  counted from the last time you used the page, and which one applies is judged per request from where
+  that request comes from — so a session started at home is not an unlimited session for someone using the
+  cookie from the internet.
+- Both settings, and the home-network login, can also be changed on the page in Edit mode > Security; what
+  is set there wins over the container's variables, and clearing a box goes back to the variable.
+- A "sign-in rules are changed" alert event.
+- Signing in deliberately now takes priority over any bypass, so you can still change the password or set
+  up an authenticator on a network that needs no login.
+
+Compatibility
+- `SESSION_HOURS` still works if you have it set, and then decides both timeouts. `MAX_SESSION_DAYS` now
+  caps only sessions that have a timeout.
+
+## 1.4.0 — 2026-10-19
+
+Added
+- **A Settings page.** Click Settings in the header (home network only) to change every option the
+  container has, grouped by what it does, each with a plain-English label and an explanation. Advanced
+  options are tucked behind a toggle in each group.
+- Settings are kept in `/config/options.json` and win over the container's variables, so the Unraid
+  template no longer has to be edited to change something. Reset on any single setting hands it back to
+  the variable, or to the built-in default.
+- On the first start, every variable the template actually sets is copied into `options.json`, so the page
+  opens showing the configuration you already have.
+- Most settings now take effect on the next request rather than needing a restart. The ones that are read
+  once at start are marked "needs a restart" and listed after you save them.
+- Secrets are stored with 0600 permissions and never sent to the browser: the page is only told whether
+  one is set. The login password stays out of it and keeps its own Change password flow.
+- Adding a future setting means one entry in `options.js`: the page, the settings file and the server all
+  read the same schema.
+
+Changed
+- The sign-in controls added in 1.3.0 moved from the Security panel to the Settings page, so there is one
+  place for settings. Anything 1.3.0 wrote into `settings.json` is moved across automatically on start.
+- The optional `/config/server-home.env` file still works and now accepts every option in the schema, but
+  the Settings page is the easier route.

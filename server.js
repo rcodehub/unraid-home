@@ -21,55 +21,32 @@ if (envFile.error) console.warn(`settings: ${envFile.error}`);
 const env = (k, d) => (process.env[k] === undefined || process.env[k] === '' ? d : process.env[k]);
 const bool = (k, d) => /^(1|true|yes|on)$/i.test(env(k, String(d)));
 
+/*
+ * Configuration. Every value is resolved through options.js, which puts the Settings page first, then the
+ * container's variables, then the built-in default — so changing something on the page takes effect on the
+ * next request wherever the code reads it per request. Settings marked `restart` in the schema are the ones
+ * captured once at start (timers, mounted folders, the login layer), and the page says so.
+ */
+const options = require('./options')({ configDir: env('CONFIG_DIR', '/config') });
+options.load();
+
 const CFG = {
   port: parseInt(env('PORT', '8080'), 10),
-  title: env('TITLE', 'Server Home'),
-  hostIp: env('HOST_IP', ''),                    // blank = use whatever hostname the browser used
-  dockerHost: env('DOCKER_HOST', 'unix:///var/run/docker.sock'),
   configDir: env('CONFIG_DIR', '/config'),
-  showStopped: bool('SHOW_STOPPED', true),
-  onlyWebUI: bool('ONLY_WITH_WEBUI', false),     // true = skip containers with no WebUI label
-  showSelf: bool('SHOW_SELF', false),
-  unraidLink: bool('SHOW_UNRAID_LINK', true),
-  newTab: bool('OPEN_IN_NEW_TAB', true),
-  readOnly: bool('READ_ONLY', false),
-  remoteDomain: env('REMOTE_DOMAIN', ''),          // default main domain for remote URLs (can also be set on the page)
-  remoteTemplate: env('REMOTE_URL_TEMPLATE', 'https://{name}.{domain}'),
-  templatesDir: env('TEMPLATES_DIR', '/templates'), // optional read-only mount of Unraid's templates folder
-  npmUrl: env('NPM_URL', ''),                      // Nginx Proxy Manager admin address, e.g. http://192.168.5.105:7818
-  npmUser: env('NPM_USER', ''),
-  npmPassword: env('NPM_PASSWORD', ''),
-  npmForwardHost: env('NPM_FORWARD_HOST', ''),     // address NPM should forward to (default: the host in NPM_URL)
-  npmAccessList: parseInt(env('NPM_ACCESS_LIST_ID', '0'), 10) || 0,
-  npmInsecure: bool('NPM_INSECURE_TLS', false),
-  npmAutoSync: bool('NPM_AUTO_SYNC', false),
-  cfToken: env('CLOUDFLARE_API_TOKEN', ''),
-  cfAccount: env('CLOUDFLARE_ACCOUNT_ID', ''),
-  cfZone: env('CLOUDFLARE_ZONE_ID', ''),          // optional: looked up from the domain when left out
-  cfTunnel: env('CLOUDFLARE_TUNNEL_ID', ''),
-  cfService: env('CLOUDFLARE_SERVICE', ''),       // where the tunnel sends traffic; default http://<server>:8080 (NPM's http port)
-  cfAccessEmails: env('CLOUDFLARE_ACCESS_EMAILS', ''),
-  cfApiBase: env('CLOUDFLARE_API_BASE', ''),
-  npmSyncMinutes: Math.max(1, parseInt(env('NPM_SYNC_MINUTES', '10'), 10) || 10),
-  dockerControls: bool('DOCKER_CONTROLS', false),   // start / stop / restart buttons (needs write access to the Docker API)
-  analytics: bool('ANALYTICS', true),               // visitor + security history in /config/analytics
-  analyticsDays: parseInt(env('ANALYTICS_DAYS', '365'), 10) || 365,      // how long the small daily rollup is kept
-  analyticsRawDays: parseInt(env('ANALYTICS_RAW_DAYS', '30'), 10) || 30, // how long the full per-event log is kept
-  analyticsIpMode: /^(full|masked|none)$/i.test(env('ANALYTICS_IP_MODE', 'full')) ? env('ANALYTICS_IP_MODE', 'full').toLowerCase() : 'full',
-  uptimeChecks: bool('UPTIME_CHECKS', true),        // check each tile's remote address every few minutes
-  uptimeMinutes: Math.max(1, parseInt(env('UPTIME_MINUTES', '5'), 10) || 5),
-  showStats: bool('SHOW_STATS', true),               // CPU / memory / disks strip at the top
-  statsDisks: env('STATS_DISKS', ''),                // "Array=/mnt/user,Cache=/mnt/cache" (folders mapped into the container)
-  updateFile: env('UPDATE_STATUS_FILE', '/unraid-update-status.json'), // Unraid's update-check results, mapped in read-only
-  iconCdn: env('ICON_CDN', 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/{name}.png'),
-  cacheMs: parseInt(env('CACHE_SECONDS', '5'), 10) * 1000,
+  cfApiBase: env('CLOUDFLARE_API_BASE', ''),            // only used by the tests, against the mock API
+  get cacheMs() { return options.num('CACHE_SECONDS') * 1000; },
 };
+for (const [, o] of options.BY_KEY) {
+  if (!o.prop) continue;
+  const read = o.type === 'bool' ? options.bool : o.type === 'number' ? options.num : options.str;
+  Object.defineProperty(CFG, o.prop, { get: () => read(o.key), enumerable: true });
+}
 const { summarize } = require('./summaries');
 const events = require('./events')({ configDir: CFG.configDir });
 const analytics = require('./analytics')({
   configDir: CFG.configDir, enabled: CFG.analytics, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays, ipMode: CFG.analyticsIpMode,
 });
-const sec = require('./security')({ configDir: CFG.configDir, readOnly: CFG.readOnly, events, analytics });
+const sec = require('./security')({ configDir: CFG.configDir, readOnly: () => CFG.readOnly, events, analytics, options });
 const updates = require('./updates')({ file: CFG.updateFile });
 const statsMod = require('./stats');
 const stats = statsMod({
@@ -77,15 +54,24 @@ const stats = statsMod({
     : [['Array', '/mnt/user'], ['Cache', '/mnt/cache']].filter(([, p]) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } }).map(([label, p]) => ({ label, path: p })),
 });
 const notify = require('./notify')({ events, selected: () => settings.notifyEvents, title: () => settings.title || CFG.title });
-const cf = require('./cloudflare')({
-  token: CFG.cfToken, accountId: CFG.cfAccount, zoneId: CFG.cfZone, tunnelId: CFG.cfTunnel, apiBase: CFG.cfApiBase || undefined,
-  service: CFG.cfService || `http://${CFG.npmForwardHost || CFG.hostIp || 'localhost'}:8080`,
-  accessEmails: CFG.cfAccessEmails.split(/[,;\s]+/).filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)),
-});
-const npm = require('./npm')({
-  url: CFG.npmUrl, identity: CFG.npmUser, secret: CFG.npmPassword, forwardHost: CFG.npmForwardHost || CFG.hostIp,
-  accessListId: CFG.npmAccessList, insecure: CFG.npmInsecure,
-});
+// These two hold a connection and a cached token, so they are rebuilt when their settings change rather
+// than reading each value per call. buildServices() is called again after the Settings page saves.
+let cf; let npm;
+// Cached result of the "can we reach NPM / Cloudflare" checks (see connectionStatus below).
+const connCache = { at: 0, running: null, data: null };
+function buildServices() {
+  cf = require('./cloudflare')({
+    token: CFG.cfToken, accountId: CFG.cfAccount, zoneId: CFG.cfZone, tunnelId: CFG.cfTunnel, apiBase: CFG.cfApiBase || undefined,
+    service: CFG.cfService || `http://${CFG.npmForwardHost || CFG.hostIp || 'localhost'}:8080`,
+    accessEmails: CFG.cfAccessEmails.split(/[,;\s]+/).filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)),
+  });
+  npm = require('./npm')({
+    url: CFG.npmUrl, identity: CFG.npmUser, secret: CFG.npmPassword, forwardHost: CFG.npmForwardHost || CFG.hostIp,
+    accessListId: CFG.npmAccessList, insecure: CFG.npmInsecure,
+  });
+  connCache.at = 0; connCache.data = null;
+}
+buildServices();
 const SETTINGS_FILE = path.join(CFG.configDir, 'settings.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const SELF_ID = os.hostname(); // Docker sets the hostname to the short container id
@@ -390,6 +376,18 @@ function cleanGroupPages(v, pages) {
 }
 
 // Turn whatever was in settings.json (or an import) into a clean settings object.
+// 1.3.0 briefly kept these three in settings.json. Move them to options.json, which owns settings now.
+function migrateSessionSettings(raw) {
+  if (!raw || typeof raw !== 'object') return;
+  const patch = {};
+  if (typeof raw.requireLoginLan === 'boolean') patch.REQUIRE_LOGIN_LAN = raw.requireLoginLan;
+  if (typeof raw.sessionLanMinutes === 'number') patch.SESSION_TIMEOUT_LAN = raw.sessionLanMinutes;
+  if (typeof raw.sessionRemoteMinutes === 'number') patch.SESSION_TIMEOUT_REMOTE = raw.sessionRemoteMinutes;
+  if (!Object.keys(patch).length) return;
+  try { options.set(patch); console.log(`settings: moved ${Object.keys(patch).join(', ')} into options.json`); }
+  catch (e) { console.warn(`settings: could not move sign-in settings (${e.message})`); }
+}
+
 function normalizeSettings(s) {
   const apps = Object.create(null);
   for (const [id, e] of Object.entries((s && s.apps) || {})) if (VALID_ID.test(id)) apps[id] = normalizeEntry(e);
@@ -421,7 +419,9 @@ function loadSettings() {
   }
   if (st.mtimeMs === settingsMtime) return; // unchanged since last load/save
   try {
-    settings = normalizeSettings(JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')));
+    const raw = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    migrateSessionSettings(raw);
+    settings = normalizeSettings(raw);
     settingsMtime = st.mtimeMs;
     if (settingsError) console.log(`${SETTINGS_FILE} is readable again`);
     settingsError = null;
@@ -578,6 +578,7 @@ async function buildPayload(ctx) {
     // Remote gets only the on/off flag, so opening an app from the remote view is still counted; the
     // dashboard itself (and its settings) stay on the LAN.
     analytics: remote ? { enabled: CFG.analytics } : { enabled: CFG.analytics, ipMode: CFG.analyticsIpMode, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays },
+    settingsPage: remote ? null : { restartNeeded: options.describe().restartNeeded },
     cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
     npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, remote, auth: ctx ? sec.status(ctx) : { enabled: false },
@@ -592,8 +593,6 @@ async function buildPayload(ctx) {
 
 // Each check is a real call to someone else's API, so results are cached for a minute and the two run
 // side by side. A failure is a normal answer here ({ ok: false, error }), not an error response.
-const connCache = { at: 0, running: null, data: null };
-
 async function checkOne(name, mod) {
   if (!mod.configured) return { configured: false, ok: false, error: '' };
   const t0 = Date.now();
@@ -888,6 +887,12 @@ async function handleApi(req, res, rawPath, ctx) {
     return send(res, 200, { events: events.recent(150) });
   }
 
+  // GET /api/options — every setting, grouped, with its current value and where that value came from.
+  if (rawPath === '/api/options' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'Settings are only shown from your home network');
+    return send(res, 200, options.describe());
+  }
+
   // GET /api/connections — can we actually reach Nginx Proxy Manager and Cloudflare right now?
   // Checked at most once a minute (each one is a real API call), or straight away with ?fresh=1.
   if (rawPath === '/api/connections' && m === 'GET') {
@@ -971,6 +976,23 @@ async function handleApi(req, res, rawPath, ctx) {
       const hint = e.status === 403 || e.status === 405 ? ' Docker refused it. If you use a socket proxy, it must allow POST and the start/stop/restart calls.' : '';
       throw new HttpError(502, `Could not ${action} ${name}: ${e.message}.${hint}`);
     }
+  }
+
+  // PUT /api/options { "TITLE": "Home", "GEO_BLOCK": null, ... } — save settings from the Settings page.
+  // null on a key forgets what the page set and goes back to the container variable. A secret that is left
+  // out keeps whatever is stored; send "" to clear it.
+  if (rawPath === '/api/options' && m === 'PUT') {
+    const b = await readJson(req);
+    const patch = b && typeof b.options === 'object' && b.options ? b.options : b;
+    const r = options.set(patch);
+    if (r.changed.length) {
+      // Rebuild the things that hold a connection, so new addresses and tokens are used straight away.
+      if (r.changed.some((k) => k.startsWith('NPM_') || k.startsWith('CLOUDFLARE_') || k === 'HOST_IP')) buildServices();
+      if (r.changed.includes('CACHE_SECONDS') || r.changed.includes('DOCKER_HOST') || r.changed.includes('SHOW_SELF')) cache.at = 0;
+      console.log(`settings changed from ${ctx.ip}: ${r.changed.join(', ')}`);
+      sec.note('security_changed', ctx.ci, `Settings changed: ${r.changed.join(', ')}`);
+    }
+    return send(res, 200, { ok: true, ...r, ...options.describe() });
   }
 
   // POST /api/npm/plan  -> what would be created in Nginx Proxy Manager (changes nothing)

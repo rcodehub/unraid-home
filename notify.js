@@ -24,6 +24,7 @@ const CATALOG = [
   { id: 'password_changed', label: 'The password is changed', def: true, prio: 4 },
   { id: 'twofa_changed', label: 'Two-factor login is turned on or off', def: true, prio: 4 },
   { id: 'recovery_used', label: 'A two-factor recovery code is used', def: true, prio: 4 },
+  { id: 'security_changed', label: 'The sign-in rules are changed (login on your network, session timeouts)', def: true, prio: 4 },
   { id: 'edit_blocked', label: 'Someone tries to change settings from outside your network', def: false, prio: 3 },
   { id: 'geo_blocked', label: 'A visitor is turned away by the country filter', def: false, prio: 2 },
   { id: 'uptime_down', label: 'A remote address stops answering', def: true, prio: 4 },
