@@ -1,7 +1,7 @@
 <Container version="2">
   <Name>Unraid-Home</Name>
   <Repository>ghcr.io/rcodehub/unraid-home:latest</Repository>
-  <Registry/>
+  <Registry>https://ghcr.io</Registry>
   <Network>bridge</Network>
   <MyIP/>
   <Shell>sh</Shell>
