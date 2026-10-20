@@ -73,7 +73,7 @@ function buildServices() {
 }
 buildServices();
 const SETTINGS_FILE = path.join(CFG.configDir, 'settings.json');
-const PUBLIC_DIR = path.join(__dirname, 'public');
+const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const SELF_ID = os.hostname(); // Docker sets the hostname to the short container id
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -542,7 +542,7 @@ async function buildPayload(ctx) {
   if (CFG.unraidLink) {
     links.unshift({
       id: 'unraid', builtin: true, name: 'Unraid', url: 'http://[HOST]/', group: settings.unraidGroup || UNRAID_GROUP,
-      icon: 'https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/unraid.png',
+      icon: 'https://raw.githubusercontent.com/rcodehub/Unraid-CA-Apps/master/templates/unraid-home.png',
       description: 'Server dashboard',
     });
   }
@@ -570,6 +570,7 @@ async function buildPayload(ctx) {
 
   return {
     title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
+    clock: { style: CFG.clock, face: CFG.clockFace, h24: CFG.clock24h, seconds: CFG.clockSeconds, date: CFG.clockDate },
     remoteDomain: remote ? '' : settings.remoteDomain, remoteDomainDefault: remote ? '' : cleanDomain(CFG.remoteDomain),
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
     monitor: remote ? null : { uptime: CFG.uptimeChecks, minutes: CFG.uptimeMinutes, updatesFile: updates.available(), items: uptime.all().map((x) => ({ ...x, name: (list.find((a) => a.id === x.id) || links.find((l) => l.id === x.id) || {}).name || x.id })) },

@@ -4,7 +4,7 @@ LABEL org.opencontainers.image.description="Self-populating homepage for Unraid.
 
 WORKDIR /app
 COPY package.json ./
-COPY *.js ./
+COPY src ./src
 COPY public ./public
 
 ENV NODE_ENV=production \
@@ -19,4 +19,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 
 # Runs as root so it can read /var/run/docker.sock (owned by root on Unraid).
 # See README for the read-only socket-proxy option.
-CMD ["node", "server.js"]
+CMD ["node", "src/server.js"]

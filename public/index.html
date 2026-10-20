@@ -9,8 +9,8 @@
   <link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
   <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png">
   <meta name="theme-color" content="#e8590c">
-  <script src="theme.js"></script>
-  <link rel="stylesheet" href="style.css">
+  <script src="js/theme.js"></script>
+  <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
   <header class="top">
@@ -19,6 +19,7 @@
       <h1 id="title">Server Home</h1>
       <input id="title-input" type="text" maxlength="100" aria-label="Page title" hidden>
     </div>
+    <div id="clock" class="clock" hidden></div>
     <input id="search" type="search" placeholder="Search apps…   ( / )" autocomplete="off" spellcheck="false" aria-label="Search apps">
     <div class="actions">
       <select id="page-layout" class="btn" aria-label="How groups are arranged on the page" hidden>
@@ -132,11 +133,12 @@
     <datalist id="group-list"></datalist>
   </dialog>
 
-  <script src="theme-ui.js"></script>
-  <script src="security-ui.js"></script>
-  <script src="monitor-ui.js"></script>
-  <script src="visitors-ui.js"></script>
-  <script src="settings-ui.js"></script>
-  <script src="app.js"></script>
+  <script src="js/theme-ui.js"></script>
+  <script src="js/security-ui.js"></script>
+  <script src="js/monitor-ui.js"></script>
+  <script src="js/visitors-ui.js"></script>
+  <script src="js/settings-ui.js"></script>
+  <script src="js/clock.js"></script>
+  <script src="js/app.js"></script>
 </body>
 </html>

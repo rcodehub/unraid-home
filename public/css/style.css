@@ -69,6 +69,32 @@ html.has-bg::after { inset: 0; background: color-mix(in srgb, var(--bg) var(--bg
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .brand h1 { font-size: var(--title-size); color: var(--title-color, var(--text)); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Header clock: beside the title, quiet, behind a hairline */
+.clock {
+  display: flex; align-items: center; gap: 9px; flex-shrink: 0;
+  padding-left: 14px; border-left: 1px solid var(--border);
+  color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default;
+}
+.clock[hidden] { display: none; }
+.clock-text { display: flex; flex-direction: column; justify-content: center; line-height: 1.15; }
+.clock-time { font-size: 15px; font-weight: 600; color: var(--text); letter-spacing: .01em; }
+.clock-date { font-size: 11.5px; }
+.clock-analog .clock-date { font-size: 12.5px; }
+.clock-svg { display: block; flex-shrink: 0; }
+.clock-rim { fill: var(--surface); stroke: var(--border); stroke-width: 3; }
+.clock-tick { stroke: var(--muted); stroke-width: 2.5; stroke-linecap: round; opacity: .5; }
+.clock-tick.major { stroke-width: 4; opacity: .9; }
+.clock-num { fill: var(--muted); font-size: 21px; font-weight: 700; font-family: inherit; }
+.clock-hand { stroke: var(--text); stroke-linecap: round; }
+.clock-hand.hour { stroke-width: 6.5; }
+.clock-hand.minute { stroke-width: 4.5; }
+.clock-hand.second { stroke: var(--accent); stroke-width: 2; }
+.clock-pin { fill: var(--accent); }
+@media (max-width: 640px) {
+  .clock { padding-left: 10px; }
+  .clock-date { display: none; }
+  .clock-both .clock-svg { display: none; }
+}
 #search {
   flex: 1; max-width: 480px; margin-left: auto;
   padding: 9px 14px; font: inherit; color: inherit;
@@ -627,6 +653,7 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
   padding: 7px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
 }
 .set-control input[type=number] { width: 150px; }
+.set-control code { overflow-wrap: anywhere; }
 .set-control input:focus, .set-control select:focus { outline: 2px solid var(--accent); }
 .set-switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: var(--text); }
 .set-switch input[type=checkbox] { flex: none; width: 17px; height: 17px; min-width: 0; max-width: none; margin: 0; padding: 0; }

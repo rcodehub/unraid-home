@@ -136,20 +136,6 @@ Changed
   enabled once that channel is actually set up and saved, since the server is what sends the message.
 - The container icon in both Unraid templates now points at the Unraid-CA-Apps repository.
 
-## 1.5.0 — 2026-10-19
-
-Settings now live on the Settings page. The Unraid template keeps only what the container needs before it can start.
-
-Changed
-- The template lists only: the Docker address (`DOCKER_HOST`), `TRUST_PROXY`, the password, and the mapped folders. `STATS_DISKS`, `UPDATE_STATUS_FILE` and `TEMPLATES_DIR` are also template-only, though not listed in the template. These are shown read-only on the Settings page, marked *Unraid template only*.
-- Everything else is set on the Settings page. A new install starts with the defaults and is configured there.
-- Existing containers are unaffected: they keep their variables, and the page's own values still win over them.
-
-Fixed
-- Trying to change a template-only setting on the page is refused, with a message pointing to the template.
-
-Note: Unraid keeps your saved copy of the template, so an existing container keeps its old list of variables. That is harmless.
-
 ## 1.4.2 — 2026-10-19
 
 Fixed — this one could lock you out
@@ -165,3 +151,33 @@ Fixed — this one could lock you out
 
 Changed
 - The setting is now called "Require signing in before anything can be changed" rather than "Lock the page".
+
+## 1.5.0 — 2026-10-19
+
+Settings now live on the Settings page. The Unraid template keeps only what the container needs before it can start.
+
+Changed
+- The template lists only: the Docker address (`DOCKER_HOST`), `TRUST_PROXY`, the password, and the mapped folders. `STATS_DISKS`, `UPDATE_STATUS_FILE` and `TEMPLATES_DIR` are also template-only, though not listed in the template. These are shown read-only on the Settings page, marked *Unraid template only*.
+- Everything else is set on the Settings page. A new install starts with the defaults and is configured there.
+- Existing containers are unaffected: they keep their variables, and the page's own values still win over them.
+
+Fixed
+- Trying to change a template-only setting on the page is refused, with a message pointing to the template.
+
+Note: Unraid keeps your saved copy of the template, so an existing container keeps its old list of variables. That is harmless.
+
+## 1.6.0 — 2026-10-19
+
+Added
+- A small clock in the header, beside the page title. Choose it on the Settings page under *The page*: digital, analog, or both; an analog face with tick marks, numbers or nothing; 12- or 24-hour time; seconds on or off; and a short, long, numeric or no date. It shows the viewer's own time, from their device, written the way their region writes dates. On a phone only the time is shown. Hovering over it shows the full date.
+- New settings: `CLOCK` (`off`, `digital` (default), `analog`, `both`), `CLOCK_FACE` (`ticks`, `numbers`, `plain`), `CLOCK_24H`, `CLOCK_SECONDS`, `CLOCK_DATE` (`short`, `long`, `numeric`, `none`).
+
+## 1.6.1 — 2026-10-19
+
+Changed
+- Project files are organised into folders: the server in `src/`, the page's scripts in `public/js/` and its stylesheet in `public/css/`. Nothing changes for an installed container: same settings, same `/config`, same port. The image now starts with `node src/server.js`.
+- The files the login page may load before anyone signs in moved with them (`/js/login.js`, `/js/theme.js`, `/css/style.css`); everything else still needs a sign-in. A new test checks both, and that every file the two pages refer to exists.
+
+Fixed
+- Someone not signed in who asked for a file inside a folder (for example `/js/app.js`) was redirected to `login` relative to that folder, which redirected again in a loop. The redirect now climbs out of the folder first (`../login`) and still works behind a proxy under a sub-path.
+- A long value shown on a template-only setting wraps instead of running off the page on a phone.

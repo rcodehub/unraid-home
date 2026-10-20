@@ -29,7 +29,7 @@ const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 96 * 1024 * 1024 };
 const SESSION_COOKIE = 'uh_session';
 
 // Files and pages anyone may fetch without a session (the login page needs its own styles and scripts).
-const PUBLIC_FILES = new Set(['/login', '/login.html', '/login.js', '/style.css', '/theme.js', '/favicon.svg', '/manifest.webmanifest', '/sw.js']);
+const PUBLIC_FILES = new Set(['/login', '/login.html', '/js/login.js', '/css/style.css', '/js/theme.js', '/favicon.svg', '/manifest.webmanifest', '/sw.js']);
 const PUBLIC_API = new Set(['/api/health', '/api/login', '/api/session']);
 
 const CSP = [
@@ -563,7 +563,10 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
       res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(JSON.stringify({ error: 'Login required', login: true }));
     } else if (req.method === 'GET' || req.method === 'HEAD') {
-      res.writeHead(302, { Location: 'login', 'Cache-Control': 'no-store' });
+      // Relative, so the page still works behind a proxy under a sub-path, but climbing out of any folder
+      // first: from /js/app.js a bare "login" would mean /js/login, which redirects again, forever.
+      const up = '../'.repeat(Math.max(0, rawPath.split('/').length - 2));
+      res.writeHead(302, { Location: `${up}login`, 'Cache-Control': 'no-store' });
       res.end();
     } else plain(res, 401, 'Login required');
     return null;

@@ -59,9 +59,9 @@ Use `unraid-home:latest` as the Repository below. Unraid shows the update status
 
 ### 2. Add the container
 
-1. Edit `unraid/my-unraid-home.xml` and set `<Repository>` (and `<TemplateURL>` if you host the template yourself) to your image.
-2. Copy it to the flash drive: `/boot/config/plugins/dockerMan/templates-user/my-unraid-home.xml`
-3. **Docker → Add Container**, choose **my-unraid-home** from the Template dropdown, check the port (default **8484**) and the folder mappings, fill in any optional settings (everything is optional), and **Apply**.
+1. Edit `unraid/unraid-home.xml` and set `<Repository>` (and `<TemplateURL>` if you host the template yourself) to your image.
+2. Copy it to the flash drive as `/boot/config/plugins/dockerMan/templates-user/my-unraid-home.xml` (Unraid only lists user templates whose names start with `my-`).
+3. **Docker → Add Container**, choose **my-unraid-home** from the Template dropdown, check the port (default **8484**) and the folder mappings, and **Apply**. Everything else is set afterwards on the homepage's Settings page.
 
 Without the template:
 
@@ -426,6 +426,11 @@ Almost every option is set on the **Settings page** (see above), which is where 
 | `SHOW_STOPPED` | `true` | Show stopped containers (dimmed) |
 | `ONLY_WITH_WEBUI` | `false` | Hide containers with no web UI instead of guessing a port |
 | `SHOW_UNRAID_LINK` | `true` | Tile for the Unraid dashboard |
+| `CLOCK` | `digital` | Clock beside the title: `off`, `digital`, `analog` or `both`. Shows the viewer's own time |
+| `CLOCK_FACE` | `ticks` | Analog face: `ticks`, `numbers` (12, 3, 6, 9) or `plain` |
+| `CLOCK_24H` | `false` | 24-hour time |
+| `CLOCK_SECONDS` | `false` | Seconds in the digital time, and a second hand on the analog clock |
+| `CLOCK_DATE` | `short` | Date under the time: `short`, `long`, `numeric` or `none` |
 | `SHOW_SELF` | `false` | Show this container's own tile |
 | `OPEN_IN_NEW_TAB` | `true` | Open apps in a new tab |
 | `READ_ONLY` | `false` | Require signing in before anything can be changed. Signing in lifts it, so it can always be undone; it does nothing while `AUTH` is off |
@@ -508,6 +513,21 @@ What lives where: **container variables** hold secrets and connections (above). 
 ## Developing on a PC
 
 Needs Node 18+. `npm test` runs the test suite. In one terminal `npm run mock` (fake Docker with sample Unraid containers), in another `npm run dev`, then open http://localhost:8080. On Windows, run these under WSL since the mock uses a unix socket.
+
+**Project layout**
+
+| Folder | What's in it |
+|---|---|
+| `src/` | The server: `server.js` (entry point) and its modules — settings (`options.js`, `envfile.js`), sign-in (`security.js`, `totp.js`, `qr.js`), alerts (`notify.js`, `smtp.js`), history (`analytics.js`, `events.js`), Cloudflare and NPM (`cloudflare.js`, `npm.js`), checks and stats (`uptime.js`, `updates.js`, `stats.js`, `summaries.js`) |
+| `public/` | What the browser loads: `index.html`, `login.html`, the icon and manifest, and `sw.js` (the service worker has to sit at the top so it covers the whole site) |
+| `public/js/` | The page's scripts, one per panel (`app.js` is the main one) |
+| `public/css/` | `style.css` |
+| `public/pwa/` | App icons for installing the page |
+| `test/` | The end-to-end tests |
+| `dev/` | Mock Docker, NPM, Cloudflare and mail servers used by the tests and `npm run dev` |
+| `unraid/` | The Unraid template |
+
+The image only contains `package.json`, `src/` and `public/`.
 
 ## Publishing to Docker Hub (optional)
 

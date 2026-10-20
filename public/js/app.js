@@ -85,6 +85,7 @@ function render() {
   hideTip();
   document.title = d.title;
   themeSync(d);
+  clockSync(d.clock);
   $('#title').textContent = d.title;
   $('#title').hidden = state.edit;
   const ti = $('#title-input');
