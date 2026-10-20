@@ -231,7 +231,8 @@ async function getApps() {
  *       "custom":   { "name": "TV", "group": "Media" },   <- your edits (blank = use detected)
  *       "detected": { "name": "sonarr", "url": "...", "icon": "...", ... },  <- last scan, for reference
  *       "firstSeen": "2026-10-17T18:20:00.000Z",
- *       "proxy": false                           <- "no proxy": never give it an NPM proxy host (absent = allowed)
+ *       "proxy": false,                          <- "no proxy": never give it an NPM proxy host (absent = allowed)
+ *       "autoProxy": false                       <- never create its proxy host automatically (Create / Add all still can)
  *     }
  *   },
  *   "links": [ ...custom links... ],
@@ -355,6 +356,7 @@ function normalizeEntry(e) {
     detected: pickStrings(e.detected, DETECTED_KEYS),
     ...(e.firstSeen ? { firstSeen: String(e.firstSeen) } : {}),
     ...(e.proxy === false ? { proxy: false } : {}),
+    ...(e.autoProxy === false ? { autoProxy: false } : {}),
   };
 }
 
@@ -675,13 +677,15 @@ async function npmItems() {
       const r = new URL(a.remoteUrl);
       const l = new URL(a.url.replace(/\[HOST\]/gi, fwd));
       if (!/^https?:$/.test(l.protocol)) continue;
-      const off = (settings.apps[a.id] || {}).proxy === false;
+      const e = settings.apps[a.id] || {};
+      const off = e.proxy === false;          // "no proxy": never, by anything
+      const noAuto = e.autoProxy === false;   // never automatically; Create and Add all still can
       // "New containers only" means ones first seen after automatic creation was turned on.
       const inScope = CFG.npmAutoScope === 'all' || (since > 0 && Date.parse(a.firstSeen || '') >= since);
       items.push({
         id: a.id, name: a.name, domain: r.hostname.toLowerCase(), scheme: l.protocol.slice(0, -1),
         host: l.hostname, port: Number(l.port) || (l.protocol === 'https:' ? 443 : 80),
-        hidden: !!a.hidden, off, auto: !a.hidden && !off && inScope,
+        hidden: !!a.hidden, off, noAuto, auto: !a.hidden && !off && !noAuto && inScope,
       });
     } catch { /* unusable address: skip it */ }
   }
@@ -1080,21 +1084,25 @@ async function handleApi(req, res, rawPath, ctx) {
   // Only what the preview itself offers: the host that answers for that container's address ("ids") —
   // whether it forwards to the container or somewhere else — or a host under the main domain that no
   // container uses ("hosts"). The page asks for confirmation first, and warns harder for one that points
-  // elsewhere. A container whose host is removed is set to "no proxy", so automatic creation won't make a
-  // new one for that address until you allow it again.
+  // elsewhere. { "all": true } removes every one of those at once, worked out here from a fresh look at NPM
+  // rather than from what the page last saw.
+  // Each app whose host is removed is set to "never auto-create", so the automatic-creation timer can't
+  // quietly put it back. Its "no proxy" choice is left alone, so Create or Add all can make a new one.
   if (rawPath === '/api/npm/remove' && m === 'POST') {
     const b = await readJson(req);
     npmReady();
     const ids = Array.isArray(b.ids) ? b.ids.filter((x) => typeof x === 'string' && VALID_ID.test(x)) : [];
     const hostIds = Array.isArray(b.hosts) ? b.hosts.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
-    if (!ids.length && !hostIds.length) throw new HttpError(400, 'Nothing to remove');
+    const all = b.all === true;
+    if (!all && !ids.length && !hostIds.length) throw new HttpError(400, 'Nothing to remove');
     try {
       const p = await npm.plan(await npmItems(), remoteDomain());
       const allowed = new Map();
       for (const r of p.rows) {
-        if ((r.status === 'exists' || r.status === 'differs') && ids.includes(r.id)) allowed.set(r.hostId, r);
-        if (r.status === 'orphan' && hostIds.includes(r.hostId)) allowed.set(r.hostId, r);
+        if ((r.status === 'exists' || r.status === 'differs') && (all || ids.includes(r.id))) allowed.set(r.hostId, r);
+        if (r.status === 'orphan' && (all || hostIds.includes(r.hostId))) allowed.set(r.hostId, r);
       }
+      if (all && !allowed.size) throw new HttpError(400, 'There are no proxy hosts for your apps to remove.');
       if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only the proxy host for one of your apps\' addresses, or one under your main domain that no container uses.');
       const results = await npm.remove([...allowed.keys()]);
       const gone = [];
@@ -1103,27 +1111,33 @@ async function handleApi(req, res, rawPath, ctx) {
         Object.assign(x, { id: row.id, domain: row.domain });
         if (!x.ok) continue;
         gone.push(row.elsewhere ? `${row.domain} (was sending to ${row.elsewhere})` : row.domain);
-        if (row.status === 'exists' || row.status === 'differs') entryFor(row.id).proxy = false;
+        if (row.status === 'exists' || row.status === 'differs') entryFor(row.id).autoProxy = false;
       }
       if (gone.length) {
         await saveSettings();
-        events.add({ type: 'npm_removed', detail: gone.join(', ') });
-        console.log(`npm: removed ${gone.length} proxy host(s) from ${ctx.ip}: ${gone.join(', ')}`);
+        events.add({ type: 'npm_removed', detail: `${all ? 'Remove all: ' : ''}${gone.join(', ')}` });
+        console.log(`npm: removed ${gone.length} proxy host(s) from ${ctx.ip}${all ? ' (remove all)' : ''}: ${gone.join(', ')}`);
       }
-      return send(res, 200, { results, refused: ids.length + hostIds.length - allowed.size, ...(await npmPlan()) });
+      return send(res, 200, { results, refused: all ? 0 : ids.length + hostIds.length - allowed.size, ...(await npmPlan()) });
     } catch (e) {
       if (e instanceof HttpError) throw e;
       throw new HttpError(502, e.message);
     }
   }
 
-  // POST /api/npm/proxy { "id": "sonarr", "allow": false }  -> "no proxy" on or off for one container.
-  // "No proxy" means it is never created for it: not automatically, and not by Create all.
+  // POST /api/npm/proxy { "id": "sonarr", "allow": false, "auto": false }  -> per-app proxy choices:
+  //   allow  false = "no proxy": never created for it, not automatically and not by Create or Add all
+  //   auto   false = never created automatically; Create and Add all still can
   if (rawPath === '/api/npm/proxy' && m === 'POST') {
     const b = await readJson(req);
-    if (typeof b.id !== 'string' || !VALID_ID.test(b.id) || typeof b.allow !== 'boolean') throw new HttpError(400, 'Expected { "id": "<container>", "allow": true|false }');
+    const okBool = (v) => v === undefined || typeof v === 'boolean';
+    if (typeof b.id !== 'string' || !VALID_ID.test(b.id) || !okBool(b.allow) || !okBool(b.auto) || (b.allow === undefined && b.auto === undefined)) {
+      throw new HttpError(400, 'Expected { "id": "<container>", "allow": true|false } and/or "auto": true|false');
+    }
     if (!settings.apps[b.id]) throw new HttpError(404, 'No such container');
-    if (b.allow) delete settings.apps[b.id].proxy; else settings.apps[b.id].proxy = false;
+    const e = settings.apps[b.id];
+    if (b.allow === true) delete e.proxy; else if (b.allow === false) e.proxy = false;
+    if (b.auto === true) delete e.autoProxy; else if (b.auto === false) e.autoProxy = false;
     await saveSettings();
     if (!npm.configured) return send(res, 200, { ok: true });
     try { return send(res, 200, await npmPlan()); } catch (e) { throw new HttpError(502, e.message); }

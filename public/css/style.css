@@ -700,3 +700,12 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .set-tab.on .px-count { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
 .px-attn, .px-attn.on { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
 .px-attn .px-count { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+.npm-bar .btn.danger { color: var(--danger); }
+.px-confirm { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border)); background: color-mix(in srgb, var(--danger) 7%, var(--surface)); }
+.px-confirm strong { color: var(--danger); font-size: 14px; }
+.px-confirm p { margin: 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.px-autotoggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; padding: 3px 8px; border: 1px solid var(--border); border-radius: 8px; }
+.px-autotoggle input[type=checkbox] { flex: none; width: 14px; height: 14px; min-width: 0; max-width: none; margin: 0; padding: 0; }
+.px-autotoggle:has(input:not(:checked)) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.px-confirm-add { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
+.px-confirm-add strong { color: var(--text); }

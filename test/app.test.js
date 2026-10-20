@@ -154,7 +154,7 @@ test('Nginx Proxy Manager sync creates hosts once', async () => {
   assert.equal(again.counts.new, 0);
 });
 
-test('proxy hosts: hidden apps and unclaimed hosts are shown and removable, and "no proxy" sticks', async () => {
+test('proxy hosts: hidden and unclaimed hosts are removable, remove all / add all, never auto-create and no proxy', async () => {
   const c = client(base('open'));
   const inNpm = async () => (await (await fetch('http://127.0.0.1:18605/__hosts')).json()).map((h) => h.domain_names[0]);
   const row = (p, id) => p.rows.find((r) => r.id === id);
@@ -186,41 +186,82 @@ test('proxy hosts: hidden apps and unclaimed hosts are shown and removable, and 
   const left = await (await fetch('http://127.0.0.1:18605/__hosts')).json();
   assert.ok(!left.some((h) => h.domain_names.includes('plex.example.com') || h.domain_names.includes('media.example.com')));
   assert.equal(row(rmElse.json, 'plex').status, 'new');
-  assert.equal(row(rmElse.json, 'plex').off, true);
+  // Removing a host sets "never auto-create", not "no proxy": the timer won't bring it back, but Create can.
+  assert.equal(row(rmElse.json, 'plex').off, false);
+  assert.equal(row(rmElse.json, 'plex').noAuto, true);
 
-  // Remove the hidden app's host: gone from NPM, and the app is now "no proxy".
+  // Remove the hidden app's host the same way.
   const rm = await c('POST', '/api/npm/remove', { ids: ['sonarr'] });
   assert.equal(rm.status, 200);
   assert.ok(rm.json.results.every((r) => r.ok));
   assert.ok(!(await inNpm()).includes('sonarr.example.com'));
   assert.equal(row(rm.json, 'sonarr').status, 'new');
-  assert.equal(row(rm.json, 'sonarr').off, true);
+  assert.equal(row(rm.json, 'sonarr').noAuto, true);
   // And the unclaimed one.
   assert.equal((await c('POST', '/api/npm/remove', { hosts: [orphan.hostId] })).status, 200);
   assert.ok(!(await inNpm()).includes('grafana.home.example.com'));
 
-  // Back on the homepage, "Create all" still leaves a "no proxy" app alone.
+  // Automatic creation for every app skips apps set to never auto-create...
   await c('PUT', '/api/apps/sonarr/hidden', { hidden: false });
-  assert.equal((await c('POST', '/api/npm/sync', {})).status, 200);
-  assert.ok(!(await inNpm()).includes('sonarr.example.com'));
-
-  // So does automatic creation for every app, until it is allowed again.
   assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SYNC: true, NPM_AUTO_SCOPE: 'all' } })).status, 200);
   await sleep(2500);
   assert.ok(!(await inNpm()).includes('sonarr.example.com'));
-  p = (await c('POST', '/api/npm/proxy', { id: 'sonarr', allow: true })).json;
-  assert.equal(row(p, 'sonarr').off, false);
-  // "New containers only" does not touch one that was already there...
+  assert.ok(!(await inNpm()).includes('plex.example.com'));
+  // ...until auto-create is allowed again for it.
+  p = (await c('POST', '/api/npm/proxy', { id: 'sonarr', auto: true })).json;
+  assert.equal(row(p, 'sonarr').noAuto, false);
+  assert.equal(row(p, 'sonarr').auto, true);
+  // "New containers only" still does not touch one that was already there...
   assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'new' } })).status, 200);
   await sleep(2500);
   assert.ok(!(await inNpm()).includes('sonarr.example.com'));
-  assert.equal(row((await c('POST', '/api/npm/plan', {})).json, 'sonarr').auto, false);
-  // ...and "every app" fills it in straight away, with no restart.
+  // ...and "every app" fills it in straight away, while plex (never auto-create) is still left alone.
   assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'all' } })).status, 200);
   await sleep(2500);
   assert.ok((await inNpm()).includes('sonarr.example.com'));
+  assert.ok(!(await inNpm()).includes('plex.example.com'));
+
+  // "No proxy" blocks even Add all; never auto-create does not.
+  assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex', allow: false })).status, 200);
+  assert.equal((await c('POST', '/api/npm/sync', {})).status, 200);
+  assert.ok(!(await inNpm()).includes('plex.example.com'));
+  assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex', allow: true })).status, 200);
+  p = (await c('POST', '/api/npm/sync', {})).json;
+  assert.ok((await inNpm()).includes('plex.example.com'));
+  assert.equal(row(p, 'plex').noAuto, true); // creating by hand leaves the auto choice as it was
+
+  // Remove all: every host goes, the automatic-creation setting is left as it was, and each app is set to
+  // never auto-create, so the timer does not quietly put them back.
+  const before = (await c('POST', '/api/npm/plan', {})).json;
+  const removable = before.rows.filter((r) => ['exists', 'differs', 'orphan'].includes(r.status)).length;
+  assert.ok(removable >= 2);
+  const wipe = await c('POST', '/api/npm/remove', { all: true });
+  assert.equal(wipe.status, 200);
+  assert.equal(wipe.json.results.length, removable);
+  assert.ok(wipe.json.results.every((r) => r.ok));
+  const opts = (await c('GET', '/api/options')).json.groups.flatMap((g) => g.options);
+  assert.equal(opts.find((o) => o.key === 'NPM_AUTO_SYNC').value, true);
+  const gone = async () => !(await (await fetch('http://127.0.0.1:18605/__hosts')).json()).some((h) => h.domain_names.some((d) => d.endsWith('example.com')));
+  assert.ok(await gone());
+  assert.equal(row(wipe.json, 'sonarr').noAuto, true);
+  assert.equal(row(wipe.json, 'sonarr').off, false);
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'new' } })).status, 200);
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'all' } })).status, 200);
+  await sleep(2500);
+  assert.ok(await gone(), 'automatic creation must not bring removed hosts back');
+  assert.equal((await c('POST', '/api/npm/remove', { all: true })).status, 400); // nothing left to remove
+
+  // Add all missing puts every one back by hand.
+  const addAll = await c('POST', '/api/npm/sync', {});
+  assert.equal(addAll.status, 200);
+  assert.ok(addAll.json.results.length > 0 && addAll.json.results.every((r) => r.ok));
+  assert.equal(row(addAll.json, 'sonarr').status, 'exists');
+  assert.equal(row(addAll.json, 'plex').status, 'exists');
+
   assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SYNC: null, NPM_AUTO_SCOPE: null } })).status, 200);
   assert.equal((await c('POST', '/api/npm/proxy', { id: 'nope', allow: false })).status, 404);
+  assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex' })).status, 400);
+  assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex', auto: 'no' })).status, 400);
 });
 
 test('Cloudflare helper previews, adds, then reports in place', async () => {

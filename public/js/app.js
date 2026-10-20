@@ -369,12 +369,29 @@ function remoteBox(d) {
  * Nginx Proxy Manager: every app that could have a proxy host and what NPM has for it. Create what is
  * missing, remove what should not be reachable, and mark apps "no proxy" so they are never created.
  */
-const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '' };
+const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '', checkedAt: null };
 
-async function npmCall(kind, body) {
+// One line saying what the last check found, for the toast and under the buttons.
+function npmSummary(rows) {
+  const c = {};
+  for (const r of rows) { const k = npmKind(r); c[k] = (c[k] || 0) + 1; }
+  const parts = [`${rows.length} app${rows.length === 1 ? '' : 's'}`];
+  if (c.missing) parts.push(`${c.missing} missing`);
+  if (c.inplace) parts.push(`${c.inplace} in place`);
+  if (c.elsewhere) parts.push(`${c.elsewhere} pointing elsewhere`);
+  parts.push(c.attention ? `${c.attention} need${c.attention === 1 ? 's' : ''} attention` : 'nothing needs attention');
+  return parts.join(', ');
+}
+
+// kind: plan (check) | sync (create) | remove | proxy. A check started by the page itself (opening it, or
+// after changing a setting) passes quiet, so only a check you asked for pops up a message.
+async function npmCall(kind, body, quiet) {
   npmState.busy = true; npmState.error = ''; render();
+  // Every action re-reads Nginx Proxy Manager, so refresh the connection line (host count) with it.
+  connLoad(true);
   try {
     const r = await api('POST', `api/npm/${kind}`, body || {});
+    npmState.checkedAt = new Date();
     npmState.plan = { rows: r.rows, counts: r.counts, forwardHost: r.forwardHost || (npmState.plan && npmState.plan.forwardHost) };
     npmState.results = r.results || null;
     npmState.kind = kind;
@@ -384,11 +401,14 @@ async function npmCall(kind, body) {
     if (r.results && (kind === 'sync' || kind === 'remove')) {
       const ok = r.results.filter((x) => x.ok).length, bad = r.results.length - ok;
       const verb = kind === 'sync' ? 'Created' : 'Removed';
-      toast(bad ? `${verb} ${ok}, ${bad} failed` : `${verb} ${ok} proxy host${ok === 1 ? '' : 's'}`);
+      toast(bad ? `${verb} ${ok}, ${bad} failed` : `${verb} ${ok} proxy host${ok === 1 ? '' : 's'}${kind === 'remove' && ok ? ' · set to never auto-create' : ''}`);
     }
-    if (kind === 'proxy') toast(body.allow ? 'Proxy host allowed again' : 'Set to no proxy: it will not be created');
+    if (kind === 'proxy' && body.allow !== undefined) toast(body.allow ? 'Proxy host allowed again' : 'Set to no proxy: it will not be created');
+    if (kind === 'proxy' && body.auto !== undefined) toast(body.auto ? `${body.id}: automatic creation allowed` : `${body.id}: never created automatically`);
+    if (kind === 'plan' && !quiet) toast(`Checked Nginx Proxy Manager: ${npmSummary(r.rows)}`);
   } catch (e) {
     npmState.error = e.message;
+    if (!quiet) toast(e.message);
   } finally {
     npmState.busy = false; render();
   }
@@ -424,12 +444,13 @@ function npmRow(r, n, failed, made) {
   if (r.status === 'orphan') note(r.detail, 'bad');
   else if (r.detail) note(r.detail);
   if (r.alsoServes && r.alsoServes.length) note(`This proxy host also answers for ${r.alsoServes.join(', ')}. Removing it removes ${r.alsoServes.length === 1 ? 'that address' : 'those addresses'} too.`, 'info');
+  if (r.noAuto && !r.off && r.status === 'new') note('Never created automatically. Create or Add all missing still can.', 'info');
   if (r.status === 'new' && r.auto && n.auto) note('Will be created automatically at the next check.', 'info');
 
   const acts = el('div', 'npm-acts');
   if (npmState.confirm === r.id) {
     // A host that points elsewhere probably serves something else of yours: say exactly what stops working.
-    if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to no proxy afterwards; use Allow proxy and then Create to give it its own host.`, 'bad');
+    if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to never auto-create afterwards; use Create to give it its own host.`, 'bad');
     acts.append(el('span', 'npm-ask', r.status === 'differs' ? 'Delete it anyway?' : 'Delete from NPM?'));
     acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' ? { hosts: [r.hostId] } : { ids: [r.id] })));
     acts.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
@@ -438,7 +459,7 @@ function npmRow(r, n, failed, made) {
       const rm = npmButton('Remove', 'danger', () => { npmState.confirm = r.id; render(); });
       rm.title = r.status === 'orphan' ? 'Delete this proxy host from Nginx Proxy Manager'
         : r.status === 'differs' ? 'Delete this proxy host from Nginx Proxy Manager. It points somewhere else, so whatever it serves now stops being reachable at this address'
-          : 'Delete this proxy host from Nginx Proxy Manager and set the app to no proxy, so it is not created again';
+          : 'Delete this proxy host from Nginx Proxy Manager. The app is set to never auto-create, so the timer does not put it back';
       acts.append(rm);
     }
     if (r.status === 'new' || r.status === 'exists') {
@@ -448,6 +469,18 @@ function npmRow(r, n, failed, made) {
         np.title = 'Never create a proxy host for this app, automatically or by Create';
         acts.append(np);
       }
+    }
+    // Per app: may automatic creation make this one? Off still lets Create and Add all missing make it.
+    if ((r.status === 'new' || r.status === 'exists' || r.status === 'differs') && !r.off) {
+      const lab = el('label', 'px-autotoggle');
+      const cb = el('input'); cb.type = 'checkbox'; cb.checked = !r.noAuto; cb.disabled = npmState.busy;
+      cb.setAttribute('aria-label', `Create ${r.domain} automatically`);
+      cb.addEventListener('change', () => npmCall('proxy', { id: r.id, auto: cb.checked }, true));
+      lab.append(cb, 'Auto-create');
+      lab.title = cb.checked
+        ? `Automatic creation may make this host${n.auto ? '' : ' (automatic creation is off at the moment)'}. Untick to never create it automatically.`
+        : 'Never created automatically. Tick to let automatic creation make it again.';
+      acts.append(lab);
     }
   }
   let badge = { new: 'missing', exists: 'in place', differs: 'differs', duplicate: 'duplicate', orphan: 'no container' }[r.status];
@@ -478,7 +511,7 @@ async function npmSetOption(patch, what) {
     setState.data = null; // the Settings page re-reads it next time
     toast(what);
     await load(true);
-    if (patch.NPM_AUTO_SYNC || patch.NPM_AUTO_SCOPE) setTimeout(() => { if (state.proxies && !npmState.busy) npmCall('plan'); }, 2500);
+    if (patch.NPM_AUTO_SYNC || patch.NPM_AUTO_SCOPE) setTimeout(() => { if (state.proxies && !npmState.busy) npmCall('plan', undefined, true); }, 2500);
   } catch (e) { toast(e.message); }
 }
 
@@ -506,8 +539,8 @@ function npmAutoControls(n) {
   opts.append(l1, l2);
   wrap.append(opts);
   wrap.append(el('p', 'hint', n.auto
-    ? 'On. Apps hidden from the homepage, and apps set to no proxy, are always skipped, and nothing is ever removed automatically.'
-    : 'Off: nothing is created until you press Create below. Turning it on never removes anything, and skips hidden apps and apps set to no proxy.'));
+    ? 'On. Apps hidden from the homepage, apps set to no proxy and apps with Auto-create unticked are always skipped, and nothing is ever removed automatically.'
+    : 'Off: nothing is created until you press Create below. Turning it on never removes anything, and skips hidden apps, apps set to no proxy and apps with Auto-create unticked.'));
   return wrap;
 }
 
@@ -539,13 +572,63 @@ function proxiesPage(d) {
   check.type = 'button'; check.disabled = npmState.busy;
   check.addEventListener('click', () => npmCall('plan'));
   bar.append(check);
+  // Add all: every missing host for an app on the homepage that is not set to no proxy (the server works
+  // the list out again). Remove all: every host this page can remove, after a confirmation listing them.
+  const addable = p ? p.rows.filter((r) => r.status === 'new' && !r.off && !r.hidden) : [];
+  const removable = p ? p.rows.filter((r) => r.status === 'exists' || r.status === 'differs' || r.status === 'orphan') : [];
   if (p && p.rows.some((r) => r.status === 'new' && !r.off)) {
-    const go = el('button', 'btn primary', `Create ${npmState.picked.size} proxy host${npmState.picked.size === 1 ? '' : 's'}`);
+    const go = el('button', 'btn primary', `Create ${npmState.picked.size} selected`);
     go.type = 'button'; go.disabled = npmState.busy || !npmState.picked.size;
+    go.title = 'Create proxy hosts for the ticked apps';
     go.addEventListener('click', () => npmCall('sync', { ids: [...npmState.picked] }));
     bar.append(go);
   }
+  if (addable.length) {
+    const all = el('button', 'btn', `Add all missing (${addable.length})`);
+    all.type = 'button'; all.disabled = npmState.busy;
+    all.title = 'Create a proxy host for every app on your homepage that does not have one. Hidden apps and apps set to no proxy are skipped.';
+    all.addEventListener('click', () => { npmState.confirm = '__add'; render(); });
+    bar.append(all);
+  }
+  if (removable.length) {
+    const rmAll = el('button', 'btn danger', `Remove all (${removable.length})`);
+    rmAll.type = 'button'; rmAll.disabled = npmState.busy;
+    rmAll.title = 'Delete every proxy host listed here from Nginx Proxy Manager (asks first)';
+    rmAll.addEventListener('click', () => { npmState.confirm = '__all'; render(); });
+    bar.append(rmAll);
+  }
   box.append(bar);
+  // Add all opens every listed app to the internet, so it asks first too and names them.
+  if (p && npmState.confirm === '__add' && addable.length) {
+    const ask = el('div', 'px-confirm px-confirm-add');
+    ask.append(el('strong', null, `Create ${addable.length} proxy host${addable.length === 1 ? '' : 's'} in Nginx Proxy Manager?`));
+    const skipped = p.rows.filter((r) => r.status === 'new' && (r.off || r.hidden)).length;
+    ask.append(el('p', null, `These become reachable from the internet: ${addable.map((r) => r.domain).join(', ')}.${skipped ? ` ${skipped} hidden or no-proxy app${skipped === 1 ? ' is' : 's are'} left out.` : ''}`));
+    const btns = el('div', 'npm-bar');
+    btns.append(npmButton(`Create ${addable.length}`, 'primary', () => npmCall('sync', {})));
+    btns.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
+    ask.append(btns);
+    box.append(ask);
+  }
+  if (p && npmState.confirm === '__all' && removable.length) {
+    const c = {};
+    for (const r of removable) c[r.status] = (c[r.status] || 0) + 1;
+    const ask = el('div', 'px-confirm');
+    ask.append(el('strong', null, `Remove all ${removable.length} proxy host${removable.length === 1 ? '' : 's'} from Nginx Proxy Manager?`));
+    ask.append(el('p', null, [
+      `These addresses stop working from the internet: ${removable.map((r) => r.domain).join(', ')}.`,
+      c.differs ? `${c.differs} of them ${c.differs === 1 ? 'points' : 'point'} somewhere other than your app, so whatever ${c.differs === 1 ? 'it serves' : 'they serve'} stops too.` : '',
+      'Each of these apps is set to never auto-create, so the automatic-creation timer does not put them back. Add all missing (or Create) still can.',
+    ].filter(Boolean).join(' ')));
+    const btns = el('div', 'npm-bar');
+    btns.append(npmButton(`Remove all ${removable.length}`, 'danger', () => npmCall('remove', { all: true })));
+    btns.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
+    ask.append(btns);
+    box.append(ask);
+  }
+  if (p && npmState.checkedAt) {
+    box.append(el('p', 'hint px-checked', `Last checked ${npmState.checkedAt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' })}: ${npmSummary(p.rows)}. Checking asks Nginx Proxy Manager for its hosts right now and compares them with your containers; it does not create anything.`));
+  }
   if (npmState.error) box.append(el('p', 'npm-error', npmState.error));
   if (!p) {
     if (!npmState.busy && !npmState.error) box.append(el('p', 'hint', 'Press Check to see every app and what Nginx Proxy Manager has for it.'));
@@ -1168,7 +1251,7 @@ function showView(name) {
   if (name === 'settings') setLoad(true);
   render();
   // Proxies opens on a fresh look at Nginx Proxy Manager, rather than an empty list to press Check on.
-  if (name === 'proxies' && !npmState.busy) npmCall('plan');
+  if (name === 'proxies' && !npmState.busy) npmCall('plan', undefined, true);
   if (was && !name) load(true);
 }
 const viewToggle = (name) => (on) => showView((on === undefined ? !state[name] : on) ? name : null);

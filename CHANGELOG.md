@@ -218,3 +218,17 @@ Changed
 - A proxy host that answers for one of your apps' addresses but sends the traffic somewhere else can now be removed from the Proxies page too. It is listed under **Points elsewhere** (was *Left alone*), is still never changed automatically, and removing it asks a second time, saying exactly what stops being reachable. The app is set to no proxy afterwards; Allow proxy and then Create gives it its own host.
 - A row says when its proxy host also answers for other addresses, since removing the host removes those too.
 - Two apps wanting the same address now show under their own *Duplicate address* filter.
+
+## 1.7.3 — 2026-10-20
+
+Fixed
+- **Check again** on the Proxies page gave no sign that it had run: when nothing had changed the page looked the same, and the connection line's host count was cached for up to a minute, so it could stay stale even when the list did change. Checking now also refreshes the connection line, shows a *Last checked* time with what it found (missing, in place, pointing elsewhere, needing attention), and pops up the same summary when you press it. It always asked Nginx Proxy Manager directly; it is not tied to the automatic-creation timer, and it never creates anything.
+
+## 1.8.0 — 2026-10-20
+
+Added
+- **Add all missing** and **Remove all** on the Proxies page. Both ask first and name every address. Add all creates a host for every app on the homepage that has none (hidden and no-proxy apps are left out). Remove all deletes every host in the list, including ones that point elsewhere (the confirmation says so), and leaves the automatic-creation setting as it is.
+- **Auto-create**, per app, on every app row: untick it and automatic creation never makes that app's host, while Create and Add all missing still can. Kept as `"autoProxy": false` for the app in `settings.json`.
+
+Changed
+- Removing a host (one at a time or with Remove all) now unticks that app's Auto-create instead of setting it to no proxy, so the timer can't put it back but Add all missing can. **No proxy** stays the stricter choice: nothing creates a host for that app, not even Add all. Apps set to no proxy by earlier versions stay that way.

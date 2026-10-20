@@ -111,8 +111,8 @@ module.exports = function createNpm(opts) {
    * items: [{ id, name, domain, scheme, host, port, hidden?, off?, auto? }]
    * status: new | exists | differs (domain taken, sends traffic elsewhere) | duplicate (two apps want one domain)
    *         | orphan (a host under `orphanDomain` that no container claims, e.g. one whose container is gone)
-   * hidden / off / auto are passed straight through for the page: hidden from the homepage, "no proxy"
-   * chosen for it, and whether automatic creation would make it.
+   * hidden / off / noAuto / auto are passed straight through for the page: hidden from the homepage,
+   * "no proxy" chosen for it, "never auto-create" chosen for it, and whether automatic creation would make it.
    */
   async function plan(items, orphanDomain) {
     const have = await existing();
@@ -120,7 +120,7 @@ module.exports = function createNpm(opts) {
     const rows = items.map((it) => {
       const row = {
         id: it.id, name: it.name, domain: it.domain, target: `${it.scheme}://${it.host}:${it.port}`, status: 'new', detail: '',
-        hidden: !!it.hidden, off: !!it.off, auto: !!it.auto,
+        hidden: !!it.hidden, off: !!it.off, noAuto: !!it.noAuto, auto: !!it.auto,
       };
       if (seen.has(it.domain)) { row.status = 'duplicate'; row.detail = 'Another container already wants this address'; return row; }
       seen.add(it.domain);
