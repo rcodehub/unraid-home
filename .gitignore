@@ -11,7 +11,8 @@ events.jsonl
 node_modules/
 *.log
 npm-debug.log*
-
+dev/
+test/
 # Local helpers and temporary files
 github-files/
 COPY_NEW_TEMPLATE.BAT
