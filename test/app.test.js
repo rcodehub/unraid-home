@@ -172,6 +172,22 @@ test('proxy hosts: hidden apps and unclaimed hosts are shown and removable, and 
   assert.equal((await c('POST', '/api/npm/remove', { ids: ['nope'] })).status, 400);
   assert.ok((await inNpm()).includes('plex.example.com'));
 
+  // A host for an app's address that points somewhere else (and answers for a second name) can be removed too.
+  const tok = (await (await fetch('http://127.0.0.1:18605/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'admin@example.com', secret: 'changeme' }) })).json()).token;
+  const npmApi = (method, u, body) => fetch(`http://127.0.0.1:18605${u}`, { method, headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  await npmApi('DELETE', `/api/nginx/proxy-hosts/${row(p, 'plex').hostId}`);
+  await npmApi('POST', '/api/nginx/proxy-hosts', { domain_names: ['plex.example.com', 'media.example.com'], forward_scheme: 'http', forward_host: '10.9.9.9', forward_port: 1234 });
+  p = (await c('POST', '/api/npm/plan', {})).json;
+  assert.equal(row(p, 'plex').status, 'differs');
+  assert.deepEqual(row(p, 'plex').alsoServes, ['media.example.com']);
+  const rmElse = await c('POST', '/api/npm/remove', { ids: ['plex'] });
+  assert.equal(rmElse.status, 200);
+  assert.ok(rmElse.json.results.every((r) => r.ok));
+  const left = await (await fetch('http://127.0.0.1:18605/__hosts')).json();
+  assert.ok(!left.some((h) => h.domain_names.includes('plex.example.com') || h.domain_names.includes('media.example.com')));
+  assert.equal(row(rmElse.json, 'plex').status, 'new');
+  assert.equal(row(rmElse.json, 'plex').off, true);
+
   // Remove the hidden app's host: gone from NPM, and the app is now "no proxy".
   const rm = await c('POST', '/api/npm/remove', { ids: ['sonarr'] });
   assert.equal(rm.status, 200);

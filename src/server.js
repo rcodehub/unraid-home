@@ -1077,9 +1077,11 @@ async function handleApi(req, res, rawPath, ctx) {
   }
 
   // POST /api/npm/remove { "ids": ["sonarr"], "hosts": [12] }  -> delete proxy hosts from Nginx Proxy Manager.
-  // Only what the preview itself offers: a host that forwards to that container ("ids"), or a host under the
-  // main domain that no container uses ("hosts"). A host that sends its traffic elsewhere is never touched.
-  // A container whose host is removed is set to "no proxy", so automatic creation won't put it back.
+  // Only what the preview itself offers: the host that answers for that container's address ("ids") —
+  // whether it forwards to the container or somewhere else — or a host under the main domain that no
+  // container uses ("hosts"). The page asks for confirmation first, and warns harder for one that points
+  // elsewhere. A container whose host is removed is set to "no proxy", so automatic creation won't make a
+  // new one for that address until you allow it again.
   if (rawPath === '/api/npm/remove' && m === 'POST') {
     const b = await readJson(req);
     npmReady();
@@ -1090,18 +1092,18 @@ async function handleApi(req, res, rawPath, ctx) {
       const p = await npm.plan(await npmItems(), remoteDomain());
       const allowed = new Map();
       for (const r of p.rows) {
-        if (r.status === 'exists' && ids.includes(r.id)) allowed.set(r.hostId, r);
+        if ((r.status === 'exists' || r.status === 'differs') && ids.includes(r.id)) allowed.set(r.hostId, r);
         if (r.status === 'orphan' && hostIds.includes(r.hostId)) allowed.set(r.hostId, r);
       }
-      if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only a proxy host that forwards to that container, or one under your main domain that no container uses.');
+      if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only the proxy host for one of your apps\' addresses, or one under your main domain that no container uses.');
       const results = await npm.remove([...allowed.keys()]);
       const gone = [];
       for (const x of results) {
         const row = allowed.get(x.hostId);
         Object.assign(x, { id: row.id, domain: row.domain });
         if (!x.ok) continue;
-        gone.push(row.domain);
-        if (row.status === 'exists') entryFor(row.id).proxy = false;
+        gone.push(row.elsewhere ? `${row.domain} (was sending to ${row.elsewhere})` : row.domain);
+        if (row.status === 'exists' || row.status === 'differs') entryFor(row.id).proxy = false;
       }
       if (gone.length) {
         await saveSettings();

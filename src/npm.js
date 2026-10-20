@@ -4,9 +4,9 @@
  *
  * Talks to NPM's own REST API (the one its web UI uses), so the hosts it creates show up in NPM exactly
  * like ones you made by hand. It LISTS hosts, CREATES missing ones, and DELETES one only when you press
- * Remove for it on the page. It never edits a host, never creates over a domain that already exists, and
- * the server only asks it to delete a host that forwards to that container (or that no container claims
- * under your main domain) — never one that sends its traffic somewhere else.
+ * Remove for it on the page (and confirm). It never edits a host and never creates over a domain that
+ * already exists. The server only asks it to delete a host that answers for one of your apps' addresses —
+ * whether it forwards to that app or somewhere else — or one under your main domain that no container uses.
  *
  * The NPM address and login come from environment variables only (never from the page or settings.json).
  */
@@ -129,7 +129,13 @@ module.exports = function createNpm(opts) {
         const same = String(h.forward_host).toLowerCase() === String(it.host).toLowerCase() && Number(h.forward_port) === it.port;
         row.status = same ? 'exists' : 'differs';
         row.hostId = h.id;
-        if (!same) row.detail = `Nginx Proxy Manager sends it to ${h.forward_scheme}://${h.forward_host}:${h.forward_port}. Left unchanged.`;
+        // Deleting a host deletes every name it answers for, so say which others would go with it.
+        const others = (h.domain_names || []).map((x) => String(x).toLowerCase()).filter((x) => x !== it.domain);
+        if (others.length) row.alsoServes = others;
+        if (!same) {
+          row.elsewhere = `${h.forward_scheme}://${h.forward_host}:${h.forward_port}`;
+          row.detail = `Nginx Proxy Manager sends this address to ${row.elsewhere}, not to ${it.name}. Nothing changes it unless you remove it.`;
+        }
       }
       return row;
     });

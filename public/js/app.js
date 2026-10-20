@@ -1,9 +1,11 @@
 'use strict';
 
 const $ = (s, root = document) => root.querySelector(s);
-const state = { data: null, edit: false, visitors: false, settings: false, query: '', editing: null, page: '' };
+const state = { data: null, edit: false, visitors: false, settings: false, proxies: false, query: '', editing: null, page: '' };
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
 const POLL_MS = 15000;
+const VIEWS = ['proxies', 'settings', 'visitors'];
+const VIEW_LABEL = { proxies: 'Proxies', settings: 'Settings', visitors: 'Visitors' };
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -91,7 +93,8 @@ function render() {
   const ti = $('#title-input');
   ti.hidden = !state.edit;
   if (document.activeElement !== ti) ti.value = d.title;
-  $('#edit-toggle').hidden = d.readOnly || state.visitors || state.settings;
+  const view = VIEWS.find((v) => state[v]);
+  $('#edit-toggle').hidden = d.readOnly || !!view;
   // Locked and not signed in: say so, and offer the one thing that lifts it.
   const lock = $('#locked-note');
   lock.hidden = !d.locked;
@@ -101,10 +104,11 @@ function render() {
     const a = el('a', 'app-pw-link', 'sign in'); a.href = 'login';
     lock.append(a, ' to make changes.');
   }
-  $('#visitors-toggle').hidden = d.remote || state.settings || !(d.analytics && d.analytics.enabled);
-  $('#visitors-toggle').setAttribute('aria-pressed', String(!!state.visitors));
-  $('#settings-toggle').hidden = d.remote || d.readOnly || state.visitors;
-  $('#settings-toggle').setAttribute('aria-pressed', String(!!state.settings));
+  // One button per page that takes over from the tiles; the open page's button reads "Apps" to go back.
+  $('#visitors-toggle').hidden = d.remote || !(d.analytics && d.analytics.enabled);
+  $('#settings-toggle').hidden = d.remote || d.readOnly;
+  $('#proxies-toggle').hidden = d.remote || d.readOnly || !(d.npm && d.npm.configured);
+  for (const v of VIEWS) $(`#${v}-toggle`).setAttribute('aria-pressed', String(!!state[v]));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -144,6 +148,21 @@ function render() {
   const pl = $('#page-layout');
   pl.hidden = d.readOnly || !state.edit;
   pl.value = d.pageLayout || 'stacked';
+  // Proxy hosts: their own page, so it is obvious where to see and change what can be reached from the
+  // internet. Home network only, and only for someone who can make changes.
+  if (state.proxies && !d.remote && !d.readOnly && d.npm) {
+    pl.hidden = true;
+    renderTabs(pages, false, order, byGroup, pageOf);
+    main.className = 'page-stacked';
+    const back = el('div', 'sec-btns');
+    const b = el('button', 'btn', '← Back to apps'); b.type = 'button';
+    b.addEventListener('click', () => showView(null));
+    back.append(b);
+    main.append(back, proxiesPage(d));
+    renderStats(d);
+    return;
+  }
+
   // The Settings page takes over the page in the same way the Visitors dashboard does. Home network only.
   if (state.settings && !d.remote && !d.readOnly) {
     pl.hidden = true;
@@ -192,7 +211,7 @@ function render() {
       : d.remote ? 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.' : 'No apps found yet.'));
   }
   renderStats(d);
-  if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmBox(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
+  if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmPointer(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
 
   // Remembered containers that are no longer on the server
   if (state.edit && d.missing && d.missing.length) {
@@ -350,7 +369,7 @@ function remoteBox(d) {
  * Nginx Proxy Manager: every app that could have a proxy host and what NPM has for it. Create what is
  * missing, remove what should not be reachable, and mark apps "no proxy" so they are never created.
  */
-const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null };
+const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '' };
 
 async function npmCall(kind, body) {
   npmState.busy = true; npmState.error = ''; render();
@@ -383,7 +402,7 @@ function npmButton(text, cls, onClick) {
 }
 
 function npmRow(r, n, failed, made) {
-  const reachableHidden = r.status === 'exists' && r.hidden;
+  const reachableHidden = r.status === 'exists' && (r.hidden || r.off);
   const warn = reachableHidden || r.status === 'orphan';
   const look = r.status === 'orphan' ? 'differs' : r.status;
   const row = el('div', `npm-row npm-${look}${warn ? ' npm-warn' : ''}${r.off ? ' npm-off' : ''}`);
@@ -398,23 +417,28 @@ function npmRow(r, n, failed, made) {
   main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}`));
   const note = (t, cls) => main.append(el('div', `npm-note${cls ? ` ${cls}` : ''}`, t));
   if (failed.get(r.id)) note(failed.get(r.id), 'bad');
-  if (reachableHidden) note('Hidden from the homepage, but this proxy host still lets anyone reach it from the internet. Remove it if it should not be reachable.', 'bad');
+  if (reachableHidden && r.hidden) note('Hidden from the homepage, but this proxy host still lets anyone reach it from the internet. Remove it if it should not be reachable.', 'bad');
   else if (r.hidden && r.status === 'new' && !r.off) note('Hidden from the homepage, so it is not ticked and never created automatically.', 'info');
   if (r.off && r.status === 'new') note('Set to no proxy: never created, automatically or by Create.', 'info');
   else if (r.off) note('Set to no proxy, but a host for it exists in Nginx Proxy Manager.', 'bad');
   if (r.status === 'orphan') note(r.detail, 'bad');
   else if (r.detail) note(r.detail);
+  if (r.alsoServes && r.alsoServes.length) note(`This proxy host also answers for ${r.alsoServes.join(', ')}. Removing it removes ${r.alsoServes.length === 1 ? 'that address' : 'those addresses'} too.`, 'info');
   if (r.status === 'new' && r.auto && n.auto) note('Will be created automatically at the next check.', 'info');
 
   const acts = el('div', 'npm-acts');
   if (npmState.confirm === r.id) {
-    acts.append(el('span', 'npm-ask', 'Delete from NPM?'));
+    // A host that points elsewhere probably serves something else of yours: say exactly what stops working.
+    if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to no proxy afterwards; use Allow proxy and then Create to give it its own host.`, 'bad');
+    acts.append(el('span', 'npm-ask', r.status === 'differs' ? 'Delete it anyway?' : 'Delete from NPM?'));
     acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' ? { hosts: [r.hostId] } : { ids: [r.id] })));
     acts.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
   } else {
-    if (r.status === 'exists' || r.status === 'orphan') {
+    if (r.status === 'exists' || r.status === 'orphan' || r.status === 'differs') {
       const rm = npmButton('Remove', 'danger', () => { npmState.confirm = r.id; render(); });
-      rm.title = r.status === 'orphan' ? 'Delete this proxy host from Nginx Proxy Manager' : 'Delete this proxy host from Nginx Proxy Manager and set the app to no proxy, so it is not created again';
+      rm.title = r.status === 'orphan' ? 'Delete this proxy host from Nginx Proxy Manager'
+        : r.status === 'differs' ? 'Delete this proxy host from Nginx Proxy Manager. It points somewhere else, so whatever it serves now stops being reachable at this address'
+          : 'Delete this proxy host from Nginx Proxy Manager and set the app to no proxy, so it is not created again';
       acts.append(rm);
     }
     if (r.status === 'new' || r.status === 'exists') {
@@ -434,29 +458,84 @@ function npmRow(r, n, failed, made) {
   return row;
 }
 
-function npmBox(d) {
+// Which list a row belongs in. "attention" is anything reachable from the internet that probably should not be.
+function npmKind(r) {
+  if ((r.status === 'exists' && (r.hidden || r.off)) || r.status === 'orphan') return 'attention';
+  if (r.off) return 'noproxy';
+  if (r.status === 'new') return 'missing';
+  if (r.status === 'exists') return 'inplace';
+  if (r.status === 'differs') return 'elsewhere';
+  return 'other';
+}
+const NPM_FILTERS = [
+  ['all', 'All'], ['attention', 'Needs attention'], ['missing', 'Missing'], ['inplace', 'In place'], ['noproxy', 'No proxy'], ['elsewhere', 'Points elsewhere'], ['other', 'Duplicate address'],
+];
+
+// Saving one of the automatic-creation settings straight from the Proxies page.
+async function npmSetOption(patch, what) {
+  try {
+    await api('PUT', 'api/options', { options: patch });
+    setState.data = null; // the Settings page re-reads it next time
+    toast(what);
+    await load(true);
+    if (patch.NPM_AUTO_SYNC || patch.NPM_AUTO_SCOPE) setTimeout(() => { if (state.proxies && !npmState.busy) npmCall('plan'); }, 2500);
+  } catch (e) { toast(e.message); }
+}
+
+function npmAutoControls(n) {
+  const wrap = el('div', 'px-auto');
+  const head = el('div', 'px-auto-row');
+  const cb = el('input'); cb.type = 'checkbox'; cb.id = 'px-auto'; cb.checked = !!n.auto;
+  cb.addEventListener('change', () => npmSetOption({ NPM_AUTO_SYNC: cb.checked }, cb.checked ? 'Automatic creation is on' : 'Automatic creation is off'));
+  const sw = el('label', 'set-switch'); sw.htmlFor = 'px-auto';
+  sw.append(cb, el('strong', null, 'Create proxy hosts automatically'));
+  head.append(sw);
+  wrap.append(head);
+
+  const opts = el('div', 'px-auto-row');
+  const scope = el('select'); scope.id = 'px-scope'; scope.disabled = !n.auto;
+  for (const [v, t] of [['new', 'only for containers added from now on'], ['all', 'for every app with a web page (fills in missing ones)']]) {
+    const o = el('option', null, t); o.value = v; if ((n.scope || 'new') === v) o.selected = true; scope.append(o);
+  }
+  scope.addEventListener('change', () => npmSetOption({ NPM_AUTO_SCOPE: scope.value }, 'Saved'));
+  const mins = el('input'); mins.type = 'number'; mins.id = 'px-minutes'; mins.min = '1'; mins.max = '1440'; mins.value = String(n.minutes || 10); mins.disabled = !n.auto;
+  // Saved when you leave the box or press Enter, not on every keystroke.
+  mins.addEventListener('change', () => { const v = Number(mins.value); if (v >= 1) npmSetOption({ NPM_SYNC_MINUTES: v }, 'Saved'); });
+  const l1 = el('label', 'px-inline'); l1.htmlFor = 'px-scope'; l1.append('Create them ', scope);
+  const l2 = el('label', 'px-inline'); l2.htmlFor = 'px-minutes'; l2.append('checking every ', mins, ' min');
+  opts.append(l1, l2);
+  wrap.append(opts);
+  wrap.append(el('p', 'hint', n.auto
+    ? 'On. Apps hidden from the homepage, and apps set to no proxy, are always skipped, and nothing is ever removed automatically.'
+    : 'Off: nothing is created until you press Create below. Turning it on never removes anything, and skips hidden apps and apps set to no proxy.'));
+  return wrap;
+}
+
+function npmGoSettings(e) {
+  if (e) e.preventDefault();
+  setState.group = 'npm';
+  showView('settings');
+}
+
+// The Proxies page.
+function proxiesPage(d) {
   const n = d.npm;
-  if (!n) return document.createDocumentFragment();
-  const box = el('section', 'remote-box npm-box');
-  box.append(el('h3', 'npm-title', 'Nginx Proxy Manager'));
+  const box = el('section', 'remote-box npm-box px-page');
+  box.append(el('h3', 'npm-title', 'Proxy hosts'));
   if (!n.configured) {
-    box.append(el('p', 'hint', "Not set up. Add the NPM admin address, user and password on the Settings page (use a separate NPM user that can manage Proxy Hosts) and this panel can create and remove the proxy hosts for you. The address is NPM's own admin page, usually port 7818 — not the port it proxies your sites on."));
+    box.append(el('p', 'hint', "Nginx Proxy Manager is not set up yet. Add its admin address, a user and a password in Settings (use a separate NPM user that can manage Proxy Hosts) and this page can create and remove the proxy hosts for your apps. The address is NPM's own admin page, usually port 7818 — not the port it proxies your sites on."));
+    const go = el('button', 'btn primary', 'Open Nginx Proxy Manager settings'); go.type = 'button';
+    go.addEventListener('click', npmGoSettings);
+    box.append(go);
     return box;
   }
-  box.append(connLine('npm', 'Connection'));
-  box.append(el('p', 'hint', `Each proxy host in ${n.url} sends an app's internet address to ${n.forwardHost || 'the server'} on its port. Anyone who knows or guesses that address can reach the app, so remove the hosts for apps that should not be reachable. Hosts that send traffic somewhere else are listed but never changed.`));
-  const auto = el('p', 'hint');
-  auto.append(n.auto
-    ? `Automatic creation is on: every ${n.minutes} min, for ${n.scope === 'all' ? 'every app with a web page that has no host yet' : 'containers added since it was turned on'}. Hidden apps and apps set to no proxy are skipped. `
-    : 'Automatic creation is off: nothing is created until you press Create here. ');
-  const chg = el('a', 'app-pw-link', 'Change in Settings'); chg.href = '#';
-  chg.addEventListener('click', (e) => { e.preventDefault(); setState.group = 'npm'; toggleSettings(true); });
-  auto.append(chg);
-  box.append(auto);
+  box.append(connLine('npm', 'Nginx Proxy Manager'));
+  box.append(el('p', 'hint', `A proxy host in ${n.url} sends an app's internet address to ${n.forwardHost || 'the server'} on its port. Anyone who knows or guesses that address can reach the app, whether or not its tile is on your homepage — so this is where you decide which apps can be reached from the internet.`));
+  box.append(npmAutoControls(n));
 
   const p = npmState.plan;
   const bar = el('div', 'npm-bar');
-  const check = el('button', 'btn', npmState.busy ? 'Working…' : (p ? 'Check again' : 'Check for missing hosts'));
+  const check = el('button', 'btn', npmState.busy ? 'Working…' : (p ? 'Check again' : 'Check Nginx Proxy Manager'));
   check.type = 'button'; check.disabled = npmState.busy;
   check.addEventListener('click', () => npmCall('plan'));
   bar.append(check);
@@ -468,20 +547,62 @@ function npmBox(d) {
   }
   box.append(bar);
   if (npmState.error) box.append(el('p', 'npm-error', npmState.error));
-
-  if (p) {
-    const rows = p.rows;
-    if (!rows.length) box.append(el('p', 'hint', 'Nothing here yet: no app has both a web page and an internet address. Set the main domain (Settings → Reaching apps from the internet), or give an app its own Remote URL.'));
-    const reach = rows.filter((r) => (r.status === 'exists' && r.hidden) || r.status === 'orphan').length;
-    if (reach) box.append(el('p', 'npm-error', `${reach} proxy host${reach === 1 ? ' is' : 's are'} reachable from the internet for ${reach === 1 ? 'an app' : 'apps'} you hid or that no longer exist${reach === 1 ? 's' : ''}. They are at the top of the list.`));
-    const failed = new Map((npmState.results || []).filter((x) => !x.ok).map((x) => [x.id, x.error]));
-    const made = new Set(npmState.kind === 'sync' ? (npmState.results || []).filter((x) => x.ok).map((x) => x.id) : []);
-    // Anything reachable that probably should not be goes first, then the rest in address order.
-    const rank = (r) => ((r.status === 'exists' && r.hidden) || r.status === 'orphan' ? 0 : r.status === 'new' && !r.off && !r.hidden ? 1 : 2);
-    const list = el('div', 'npm-rows');
-    for (const r of [...rows].sort((a, b) => rank(a) - rank(b))) list.append(npmRow(r, n, failed, made));
-    box.append(list);
+  if (!p) {
+    if (!npmState.busy && !npmState.error) box.append(el('p', 'hint', 'Press Check to see every app and what Nginx Proxy Manager has for it.'));
+    return box;
   }
+
+  const rows = p.rows;
+  if (!rows.length) {
+    box.append(el('p', 'hint', 'Nothing here yet: no app has both a web page and an internet address. Set the main domain (Settings → Reaching apps from the internet), or give an app its own Remote URL.'));
+    return box;
+  }
+  const count = { all: rows.length };
+  for (const r of rows) { const k = npmKind(r); count[k] = (count[k] || 0) + 1; }
+  if (count.attention) {
+    box.append(el('p', 'npm-error', `${count.attention} proxy host${count.attention === 1 ? ' is' : 's are'} reachable from the internet for ${count.attention === 1 ? 'an app' : 'apps'} you hid, set to no proxy, or that no longer exist${count.attention === 1 ? 's' : ''}. Remove ${count.attention === 1 ? 'it' : 'them'} if ${count.attention === 1 ? 'it' : 'they'} should not be reachable.`));
+  }
+  if (!NPM_FILTERS.some(([k]) => k === npmState.filter) || (npmState.filter !== 'all' && !count[npmState.filter])) npmState.filter = count.attention ? 'attention' : 'all';
+  const tabs = el('div', 'set-tabs px-filters');
+  for (const [k, label] of NPM_FILTERS) {
+    if (k !== 'all' && !count[k]) continue;
+    const b = el('button', `btn set-tab${npmState.filter === k ? ' on' : ''}${k === 'attention' ? ' px-attn' : ''}`, `${label} `);
+    b.type = 'button';
+    b.append(el('span', 'px-count', String(count[k])));
+    b.addEventListener('click', () => { npmState.filter = k; npmState.confirm = null; render(); });
+    tabs.append(b);
+  }
+  box.append(tabs);
+
+  const failed = new Map((npmState.results || []).filter((x) => !x.ok).map((x) => [x.id, x.error]));
+  const made = new Set(npmState.kind === 'sync' ? (npmState.results || []).filter((x) => x.ok).map((x) => x.id) : []);
+  const rank = { attention: 0, missing: 1, inplace: 2, noproxy: 3, elsewhere: 4, other: 5 };
+  const shown = rows.filter((r) => npmState.filter === 'all' || npmKind(r) === npmState.filter)
+    .sort((a, b) => rank[npmKind(a)] - rank[npmKind(b)]);
+  const list = el('div', 'npm-rows');
+  for (const r of shown) list.append(npmRow(r, n, failed, made));
+  box.append(list);
+
+  const foot = el('p', 'hint');
+  const a = el('a', 'app-pw-link', 'Settings'); a.href = '#'; a.addEventListener('click', npmGoSettings);
+  foot.append('The Nginx Proxy Manager address, user, password and forward address are in ', a, '. A host under Points elsewhere answers for one of your apps\' addresses but sends the traffic somewhere else; nothing changes it automatically, but you can remove it.');
+  box.append(foot);
+  return box;
+}
+
+// In Edit mode: a pointer to the Proxies page, where the proxy hosts are managed now.
+function npmPointer(d) {
+  const n = d.npm;
+  if (!n) return document.createDocumentFragment();
+  const box = el('section', 'remote-box npm-box');
+  box.append(el('h3', 'npm-title', 'Nginx Proxy Manager'));
+  box.append(el('p', 'hint', n.configured
+    ? 'Proxy hosts have their own page: see which apps can be reached from the internet, create the missing ones, and remove any you do not want reachable. It is the Proxies button at the top.'
+    : 'Not set up. Add the Nginx Proxy Manager address, user and password in Settings, and a Proxies page appears for creating and removing proxy hosts.'));
+  const b = el('button', 'btn', n.configured ? 'Open Proxies' : 'Open settings'); b.type = 'button';
+  b.addEventListener('click', () => (n.configured ? showView('proxies') : npmGoSettings()));
+  const bar = el('div', 'npm-bar'); bar.append(b);
+  box.append(bar);
   return box;
 }
 
@@ -1029,35 +1150,34 @@ $('#edit-toggle').addEventListener('click', () => {
   render();
   if (!state.edit) load(true); // catch up on anything that changed while editing
 });
-function toggleVisitors(on) {
+/*
+ * The pages that take over from the tiles: Visitors, Settings and Proxies. One is open at a time (or none,
+ * which is the apps). Opening one leaves Edit mode; each header button opens its page, and reads "Apps"
+ * while that page is open, to go back.
+ */
+function showView(name) {
   closeCopyMenu();
-  state.visitors = on === undefined ? !state.visitors : on;
-  if (state.visitors) state.settings = false;
-  if (state.visitors && state.edit) { // leaving Edit mode on the way in
+  const was = VIEWS.find((v) => state[v]);
+  for (const v of VIEWS) state[v] = v === name;
+  if (name && state.edit) {
     state.edit = false;
     $('#edit-toggle').textContent = 'Edit';
     $('#edit-toggle').setAttribute('aria-pressed', 'false');
   }
-  $('#visitors-toggle').textContent = state.visitors ? 'Apps' : 'Visitors';
+  for (const v of VIEWS) $(`#${v}-toggle`).textContent = state[v] ? 'Apps' : VIEW_LABEL[v];
+  if (name === 'settings') setLoad(true);
   render();
-  if (!state.visitors) load(true);
+  // Proxies opens on a fresh look at Nginx Proxy Manager, rather than an empty list to press Check on.
+  if (name === 'proxies' && !npmState.busy) npmCall('plan');
+  if (was && !name) load(true);
 }
+const viewToggle = (name) => (on) => showView((on === undefined ? !state[name] : on) ? name : null);
+const toggleVisitors = viewToggle('visitors');
+const toggleSettings = viewToggle('settings');
+const toggleProxies = viewToggle('proxies');
 $('#visitors-toggle').addEventListener('click', () => toggleVisitors());
-function toggleSettings(on) {
-  closeCopyMenu();
-  state.settings = on === undefined ? !state.settings : on;
-  if (state.settings) {
-    state.edit = false; state.visitors = false;
-    $('#edit-toggle').textContent = 'Edit';
-    $('#edit-toggle').setAttribute('aria-pressed', 'false');
-    $('#visitors-toggle').textContent = 'Visitors';
-    setLoad(true);
-  }
-  $('#settings-toggle').textContent = state.settings ? 'Apps' : 'Settings';
-  render();
-  if (!state.settings) load(true);
-}
 $('#settings-toggle').addEventListener('click', () => toggleSettings());
+$('#proxies-toggle').addEventListener('click', () => toggleProxies());
 $('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
 $('#page-layout').addEventListener('change', (e) => act(async () => {
   const v = e.target.value;

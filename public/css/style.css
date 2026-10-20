@@ -685,3 +685,18 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
   .npm-main { flex-basis: calc(100% - 30px); }
   .npm-acts { margin-left: 26px; }
 }
+
+/* Proxies page */
+.px-page { gap: 12px; }
+.px-auto { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+.px-auto-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.px-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; min-width: 0; font-size: 13px; color: var(--muted); }
+.px-inline select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.px-inline select, .px-inline input { font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 5px 8px; }
+.px-inline input { flex: none; width: 80px; min-width: 0; max-width: none; padding: 5px 8px; } /* opts out of .remote-box input's 180px */
+.px-inline select:disabled, .px-inline input:disabled { opacity: .55; }
+.px-filters { margin-top: 2px; }
+.px-count { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 2px; border-radius: 999px; font-size: 11px; font-weight: 700; background: var(--surface-2); color: var(--muted); }
+.set-tab.on .px-count { background: color-mix(in srgb, var(--accent) 15%, transparent); color: var(--accent); }
+.px-attn, .px-attn.on { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); }
+.px-attn .px-count { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }

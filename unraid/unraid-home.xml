@@ -22,6 +22,8 @@
   <Date>2026-10-19</Date>
   <Changes>
 ### 2026-10-20
+- 1.7.2: a proxy host that points somewhere else can be removed from the Proxies page too, after a second confirmation.
+- 1.7.1: proxy hosts have their own Proxies page, opened from a button at the top, with filters and automatic-creation controls.
 - 1.7.0: full control of Nginx Proxy Manager proxy hosts from the dashboard: remove a host, mark an app "no proxy", see hidden apps that are still reachable, and choose whether automatic creation covers only new containers or every app.
 
 ### 2026-10-19

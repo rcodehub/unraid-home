@@ -201,3 +201,20 @@ Added
 Changed
 - Automatic creation (`NPM_AUTO_SYNC`, still off by default) and its interval now apply as soon as they are saved, without a restart. It skips hidden apps and apps set to no proxy.
 - **Preview** is now **Check for missing hosts**; Create only shows when there is something to create.
+
+## 1.7.1 — 2026-10-20
+
+Changed
+- Proxy hosts have their own **Proxies** page, opened from a button at the top (home network, once Nginx Proxy Manager is set up), instead of a panel at the bottom of Edit mode. It checks NPM as it opens, and filters the list into *Needs attention* (hosts that keep a hidden or "no proxy" app reachable, or that belong to no container), *Missing*, *In place*, *No proxy* and *Left alone*. It opens on *Needs attention* whenever there is something there.
+- Automatic creation can be switched on and off, and its scope and interval changed, right on the Proxies page.
+- Proxies, Settings and Visitors can be switched between directly from the header; the open page's button reads *Apps* to go back. Edit mode keeps a short card that opens the Proxies page.
+
+Fixed
+- The Proxies page fits a phone screen (the scope menu and the minutes box no longer push it wider).
+
+## 1.7.2 — 2026-10-20
+
+Changed
+- A proxy host that answers for one of your apps' addresses but sends the traffic somewhere else can now be removed from the Proxies page too. It is listed under **Points elsewhere** (was *Left alone*), is still never changed automatically, and removing it asks a second time, saying exactly what stops being reachable. The app is set to no proxy afterwards; Allow proxy and then Create gives it its own host.
+- A row says when its proxy host also answers for other addresses, since removing the host removes those too.
+- Two apps wanting the same address now show under their own *Duplicate address* filter.
