@@ -43,6 +43,13 @@ const server = http.createServer((req, res) => {
       hosts.push(h);
       return out(201, h);
     }
+    const del = req.url.match(/^\/api\/nginx\/proxy-hosts\/(\d+)$/);
+    if (del && req.method === 'DELETE') {
+      const i = hosts.findIndex((h) => h.id === Number(del[1]));
+      if (i < 0) return out(404, { error: { message: 'Not Found' } });
+      hosts.splice(i, 1);
+      return out(200, true);
+    }
     return out(404, { error: { message: 'Not found' } });
   });
 });

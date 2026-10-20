@@ -3,8 +3,10 @@
  * Nginx Proxy Manager sync.
  *
  * Talks to NPM's own REST API (the one its web UI uses), so the hosts it creates show up in NPM exactly
- * like ones you made by hand. It only ever LISTS hosts and CREATES missing ones. It never edits or deletes
- * anything, and never touches a domain that already exists.
+ * like ones you made by hand. It LISTS hosts, CREATES missing ones, and DELETES one only when you press
+ * Remove for it on the page. It never edits a host, never creates over a domain that already exists, and
+ * the server only asks it to delete a host that forwards to that container (or that no container claims
+ * under your main domain) — never one that sends its traffic somewhere else.
  *
  * The NPM address and login come from environment variables only (never from the page or settings.json).
  */
@@ -106,27 +108,70 @@ module.exports = function createNpm(opts) {
   }
 
   /*
-   * items: [{ id, name, domain, scheme, host, port }]
+   * items: [{ id, name, domain, scheme, host, port, hidden?, off?, auto? }]
    * status: new | exists | differs (domain taken, sends traffic elsewhere) | duplicate (two apps want one domain)
+   *         | orphan (a host under `orphanDomain` that no container claims, e.g. one whose container is gone)
+   * hidden / off / auto are passed straight through for the page: hidden from the homepage, "no proxy"
+   * chosen for it, and whether automatic creation would make it.
    */
-  async function plan(items) {
+  async function plan(items, orphanDomain) {
     const have = await existing();
     const seen = new Set();
     const rows = items.map((it) => {
-      const row = { id: it.id, name: it.name, domain: it.domain, target: `${it.scheme}://${it.host}:${it.port}`, status: 'new', detail: '' };
+      const row = {
+        id: it.id, name: it.name, domain: it.domain, target: `${it.scheme}://${it.host}:${it.port}`, status: 'new', detail: '',
+        hidden: !!it.hidden, off: !!it.off, auto: !!it.auto,
+      };
       if (seen.has(it.domain)) { row.status = 'duplicate'; row.detail = 'Another container already wants this address'; return row; }
       seen.add(it.domain);
       const h = have.get(it.domain);
       if (h) {
         const same = String(h.forward_host).toLowerCase() === String(it.host).toLowerCase() && Number(h.forward_port) === it.port;
         row.status = same ? 'exists' : 'differs';
+        row.hostId = h.id;
         if (!same) row.detail = `Nginx Proxy Manager sends it to ${h.forward_scheme}://${h.forward_host}:${h.forward_port}. Left unchanged.`;
       }
       return row;
     });
-    const counts = { new: 0, exists: 0, differs: 0, duplicate: 0 };
+    if (orphanDomain) {
+      const suffix = `.${orphanDomain}`;
+      const done = new Set();
+      for (const [d, h] of have) {
+        if (seen.has(d) || done.has(h.id) || !(d === orphanDomain || d.endsWith(suffix))) continue;
+        // A host with several names is only an orphan when none of its names belongs to a container.
+        if ((h.domain_names || []).some((x) => seen.has(String(x).toLowerCase()))) continue;
+        done.add(h.id);
+        rows.push({
+          id: `host:${h.id}`, hostId: h.id, name: '', domain: (h.domain_names || [d]).join(', '),
+          target: `${h.forward_scheme}://${h.forward_host}:${h.forward_port}`, status: 'orphan',
+          detail: 'No container here uses this address, but Nginx Proxy Manager still answers for it.',
+        });
+      }
+    }
+    const counts = { new: 0, exists: 0, differs: 0, duplicate: 0, orphan: 0 };
     for (const r of rows) counts[r.status] += 1;
     return { rows, counts };
+  }
+
+  // Deletes proxy hosts by id. The caller decides which ids are allowed; this only does the deleting.
+  async function remove(hostIds) {
+    if (busy) throw new Error('A sync is already running');
+    busy = true;
+    try {
+      const results = [];
+      for (const id of hostIds) {
+        try {
+          const r = await call('DELETE', `/api/nginx/proxy-hosts/${encodeURIComponent(id)}`);
+          if ((r.status >= 200 && r.status < 300) || r.status === 404) results.push({ hostId: id, ok: true });
+          else results.push({ hostId: id, ok: false, error: apiError(r, 'Nginx Proxy Manager refused to delete it').message });
+        } catch (e) {
+          results.push({ hostId: id, ok: false, error: e.message });
+        }
+      }
+      return results;
+    } finally {
+      busy = false;
+    }
   }
 
   let busy = false;
@@ -189,7 +234,7 @@ module.exports = function createNpm(opts) {
   }
 
   return {
-    configured, forwardHost, plan, create, check,
+    configured, forwardHost, plan, create, remove, check,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

@@ -154,6 +154,59 @@ test('Nginx Proxy Manager sync creates hosts once', async () => {
   assert.equal(again.counts.new, 0);
 });
 
+test('proxy hosts: hidden apps and unclaimed hosts are shown and removable, and "no proxy" sticks', async () => {
+  const c = client(base('open'));
+  const inNpm = async () => (await (await fetch('http://127.0.0.1:18605/__hosts')).json()).map((h) => h.domain_names[0]);
+  const row = (p, id) => p.rows.find((r) => r.id === id);
+  // Hidden from the homepage, but the host made in the previous test still exists: listed, and flagged.
+  assert.equal((await c('PUT', '/api/apps/sonarr/hidden', { hidden: true })).status, 200);
+  let p = (await c('POST', '/api/npm/plan', {})).json;
+  assert.equal(row(p, 'sonarr').status, 'exists');
+  assert.equal(row(p, 'sonarr').hidden, true);
+  // A host under the main domain that no container uses is listed too.
+  const orphan = p.rows.find((r) => r.status === 'orphan');
+  assert.equal(orphan && orphan.domain, 'grafana.home.example.com');
+
+  // Only what the list offers can be removed: not another app's host by number, not an unknown app.
+  assert.equal((await c('POST', '/api/npm/remove', { hosts: [row(p, 'plex').hostId] })).status, 400);
+  assert.equal((await c('POST', '/api/npm/remove', { ids: ['nope'] })).status, 400);
+  assert.ok((await inNpm()).includes('plex.example.com'));
+
+  // Remove the hidden app's host: gone from NPM, and the app is now "no proxy".
+  const rm = await c('POST', '/api/npm/remove', { ids: ['sonarr'] });
+  assert.equal(rm.status, 200);
+  assert.ok(rm.json.results.every((r) => r.ok));
+  assert.ok(!(await inNpm()).includes('sonarr.example.com'));
+  assert.equal(row(rm.json, 'sonarr').status, 'new');
+  assert.equal(row(rm.json, 'sonarr').off, true);
+  // And the unclaimed one.
+  assert.equal((await c('POST', '/api/npm/remove', { hosts: [orphan.hostId] })).status, 200);
+  assert.ok(!(await inNpm()).includes('grafana.home.example.com'));
+
+  // Back on the homepage, "Create all" still leaves a "no proxy" app alone.
+  await c('PUT', '/api/apps/sonarr/hidden', { hidden: false });
+  assert.equal((await c('POST', '/api/npm/sync', {})).status, 200);
+  assert.ok(!(await inNpm()).includes('sonarr.example.com'));
+
+  // So does automatic creation for every app, until it is allowed again.
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SYNC: true, NPM_AUTO_SCOPE: 'all' } })).status, 200);
+  await sleep(2500);
+  assert.ok(!(await inNpm()).includes('sonarr.example.com'));
+  p = (await c('POST', '/api/npm/proxy', { id: 'sonarr', allow: true })).json;
+  assert.equal(row(p, 'sonarr').off, false);
+  // "New containers only" does not touch one that was already there...
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'new' } })).status, 200);
+  await sleep(2500);
+  assert.ok(!(await inNpm()).includes('sonarr.example.com'));
+  assert.equal(row((await c('POST', '/api/npm/plan', {})).json, 'sonarr').auto, false);
+  // ...and "every app" fills it in straight away, with no restart.
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SCOPE: 'all' } })).status, 200);
+  await sleep(2500);
+  assert.ok((await inNpm()).includes('sonarr.example.com'));
+  assert.equal((await c('PUT', '/api/options', { options: { NPM_AUTO_SYNC: null, NPM_AUTO_SCOPE: null } })).status, 200);
+  assert.equal((await c('POST', '/api/npm/proxy', { id: 'nope', allow: false })).status, 404);
+});
+
 test('Cloudflare helper previews, adds, then reports in place', async () => {
   const c = client(base('open'));
   const plan = (await c('POST', '/api/cloudflare/plan', {})).json;

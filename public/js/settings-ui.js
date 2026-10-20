@@ -20,7 +20,51 @@ async function setLoad(force) {
   render();
 }
 
+// A switch, a menu or a button: redraw the whole page, nothing is being typed into.
 const setMark = (key, value) => { setState.dirty.set(key, value); render(); };
+
+const setDirtyIn = (g) => [...setState.dirty.keys()].filter((k) => g.options.some((o) => o.key === k)).length;
+const setSaveLabel = () => (setState.saving ? 'Saving…'
+  : `Save${setState.dirty.size ? ` ${setState.dirty.size} change${setState.dirty.size === 1 ? '' : 's'}` : ''}`);
+
+function setResetButton(o) {
+  const rst = el('button', 'btn small set-reset', 'Reset'); rst.type = 'button';
+  rst.title = 'Forget what was set here and use the container variable, or the built-in default';
+  rst.addEventListener('click', () => setMark(o.key, null));
+  return rst;
+}
+
+/*
+ * Typing in a box. Redrawing the page here would replace the very box being typed in, so it would lose
+ * focus after every letter. Instead only the bits that depend on it are updated in place: this setting's
+ * "unsaved" tag and Reset button, the count on its tab, and the save bar.
+ */
+function setTyped(o, value, row) {
+  setState.dirty.set(o.key, value);
+  setState.saved = '';
+  const head = row.querySelector('.set-head');
+  if (head && !head.querySelector('.set-tag.changed')) {
+    for (const t of head.querySelectorAll('.set-tag')) if (t.textContent === 'from the container') t.remove();
+    head.querySelector('.set-label').after(el('span', 'set-tag changed', 'unsaved'));
+  }
+  const controls = row.querySelector('.set-control');
+  if (controls && !controls.querySelector('.set-reset')) controls.insertBefore(setResetButton(o), controls.querySelector('.set-testbtn'));
+  const box = row.closest('.set-box');
+  if (!box || !setState.data) return;
+  for (const b of box.querySelectorAll('.set-tab')) {
+    const g = setState.data.groups.find((x) => x.id === b.dataset.group);
+    const n = g ? setDirtyIn(g) : 0;
+    let dot = b.querySelector('.set-dot');
+    if (n && !dot) { dot = el('span', 'set-dot'); b.append(dot); }
+    if (dot) { if (n) dot.textContent = String(n); else dot.remove(); }
+  }
+  const save = box.querySelector('.set-save .btn.primary');
+  if (save) { save.textContent = setSaveLabel(); save.disabled = !setState.dirty.size || setState.saving; }
+  const undo = box.querySelector('.set-discard');
+  if (undo) undo.disabled = !setState.dirty.size;
+  const said = box.querySelector('.set-save .hint');
+  if (said) said.remove();
+}
 
 async function setSave() {
   if (!setState.dirty.size || setState.saving) return;
@@ -113,7 +157,7 @@ function setField(o, active) {
     const inp = el('input'); inp.type = 'password'; inp.id = id; inp.autocomplete = 'new-password';
     inp.placeholder = o.isSet ? 'stored — type to replace' : 'not set';
     if (setState.dirty.has(o.key)) inp.value = String(setState.dirty.get(o.key) || '');
-    inp.addEventListener('input', () => setMark(o.key, inp.value));
+    inp.addEventListener('input', () => setTyped(o, inp.value, row));
     controls.append(inp);
     if (o.isSet) {
       const clr = el('button', 'btn small', 'Clear'); clr.type = 'button';
@@ -129,22 +173,17 @@ function setField(o, active) {
     } else inp.type = 'text';
     inp.placeholder = o.placeholder || '';
     inp.value = current === null || current === undefined ? '' : String(current);
-    inp.addEventListener('input', () => setMark(o.key, o.type === 'number' && inp.value === '' ? null : inp.value));
+    inp.addEventListener('input', () => setTyped(o, o.type === 'number' && inp.value === '' ? null : inp.value, row));
     controls.append(inp);
     if (o.unit) controls.append(el('span', 'set-unit', o.unit));
   }
 
   // Back to whatever the container variable (or the built-in default) says.
-  if (o.source === 'page' || setState.dirty.has(o.key)) {
-    const rst = el('button', 'btn small', 'Reset'); rst.type = 'button';
-    rst.title = 'Forget what was set here and use the container variable, or the built-in default';
-    rst.addEventListener('click', () => setMark(o.key, null));
-    controls.append(rst);
-  }
+  if (o.source === 'page' || setState.dirty.has(o.key)) controls.append(setResetButton(o));
   // A Send test button on the setting that completes an alert channel.
   if (o.test) {
     const ready = active.includes(o.test);
-    const t = el('button', 'btn small', 'Send test'); t.type = 'button';
+    const t = el('button', 'btn small set-testbtn', 'Send test'); t.type = 'button';
     const out = el('span', 'set-test');
     if (!ready) {
       t.disabled = true;
@@ -183,7 +222,8 @@ function settingsBox(d) {
   for (const g of groups) {
     const b = el('button', `btn set-tab${g.id === setState.group ? ' on' : ''}`, g.title);
     b.type = 'button';
-    const n = [...setState.dirty.keys()].filter((k) => g.options.some((o) => o.key === k)).length;
+    b.dataset.group = g.id;
+    const n = setDirtyIn(g);
     if (n) b.append(el('span', 'set-dot', String(n)));
     b.addEventListener('click', () => { setState.group = g.id; render(); });
     tabs.append(b);
@@ -209,11 +249,11 @@ function settingsBox(d) {
 
   // Save bar
   const bar = el('div', 'set-save');
-  const save = el('button', 'btn primary', setState.saving ? 'Saving…' : `Save${setState.dirty.size ? ` ${setState.dirty.size} change${setState.dirty.size === 1 ? '' : 's'}` : ''}`);
+  const save = el('button', 'btn primary', setSaveLabel());
   save.type = 'button';
   save.disabled = !setState.dirty.size || setState.saving;
   save.addEventListener('click', setSave);
-  const undo = el('button', 'btn', 'Discard changes'); undo.type = 'button';
+  const undo = el('button', 'btn set-discard', 'Discard changes'); undo.type = 'button';
   undo.disabled = !setState.dirty.size;
   undo.addEventListener('click', () => { setState.dirty.clear(); setState.saved = ''; render(); });
   bar.append(save, undo);

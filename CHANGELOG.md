@@ -181,3 +181,23 @@ Changed
 Fixed
 - Someone not signed in who asked for a file inside a folder (for example `/js/app.js`) was redirected to `login` relative to that folder, which redirected again in a loop. The redirect now climbs out of the folder first (`../login`) and still works behind a proxy under a sub-path.
 - A long value shown on a template-only setting wraps instead of running off the page on a phone.
+
+## 1.6.2 — 2026-10-20
+
+Fixed
+- Typing in a box on the Settings page (the main domain, a timeout, a password…) lost focus after every letter, because each keystroke redrew the whole page. Typing now only updates what depends on it — the setting's *unsaved* tag and Reset button, the count on its tab and the Save button — so the box keeps focus and the cursor stays where it was.
+
+## 1.7.0 — 2026-10-20
+
+Full control of Nginx Proxy Manager proxy hosts from the dashboard.
+
+Added
+- **Remove** in the Nginx Proxy Manager panel deletes a proxy host from NPM, after a confirmation. It is only offered for a host that forwards to that app, or one under your main domain that no container uses; the server checks this again before deleting. A host that sends traffic somewhere else is still never touched.
+- **No proxy** per app: a host is never created for it, automatically or by Create. Removing an app's host sets it, so automatic creation can't put the host back. **Allow proxy** undoes it.
+- Hidden apps are now listed in the panel. One that still has a proxy host — and so is still reachable from the internet — is flagged *reachable* at the top, with a warning. Hosts under your main domain that no container uses any more are listed as *no container*, also removable.
+- `NPM_AUTO_SCOPE`: automatic creation covers **only containers added from now on** (default) or **every app with a web page**, which creates all the missing ones straight away and fills in any that go missing.
+- A *Proxy hosts are removed* alert event.
+
+Changed
+- Automatic creation (`NPM_AUTO_SYNC`, still off by default) and its interval now apply as soon as they are saved, without a restart. It skips hidden apps and apps set to no proxy.
+- **Preview** is now **Check for missing hosts**; Create only shows when there is something to create.

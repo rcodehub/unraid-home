@@ -230,7 +230,8 @@ async function getApps() {
  *       "hidden": false,                         <- removed from the homepage?
  *       "custom":   { "name": "TV", "group": "Media" },   <- your edits (blank = use detected)
  *       "detected": { "name": "sonarr", "url": "...", "icon": "...", ... },  <- last scan, for reference
- *       "firstSeen": "2026-10-17T18:20:00.000Z"
+ *       "firstSeen": "2026-10-17T18:20:00.000Z",
+ *       "proxy": false                           <- "no proxy": never give it an NPM proxy host (absent = allowed)
  *     }
  *   },
  *   "links": [ ...custom links... ],
@@ -244,6 +245,7 @@ async function getApps() {
  *   "theme": "t_ab12cd34ef"               <- active theme id (a built-in id like "nord", or one of "themes")
  *   "mode": "auto"                        <- default light/dark for visitors: auto | light | dark
  *   "themes": [ { id, name, light, dark, common } ]   <- your custom themes
+ *   "npmAutoSince": "2026-10-20T10:00:00.000Z"  <- when automatic proxy-host creation was turned on ("new containers only" counts from here)
  *
  * Entries are created the first time a container is seen and are kept even if the
  * container is stopped or removed, so everything comes back as you left it.
@@ -267,7 +269,7 @@ const MAX_THEMES = 50;
 
 let settings = {
   apps: Object.create(null), links: [], title: '', groups: [], unraidGroup: '', layouts: {}, pageLayout: 'stacked', positions: {}, remoteDomain: '',
-  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {},
+  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '',
 };
 
 // "https://Home.Example.com/" -> "home.example.com"; anything that isn't a plausible domain -> ''
@@ -352,6 +354,7 @@ function normalizeEntry(e) {
     custom: pickStrings(v1 ? e : e.custom, EDITABLE),
     detected: pickStrings(e.detected, DETECTED_KEYS),
     ...(e.firstSeen ? { firstSeen: String(e.firstSeen) } : {}),
+    ...(e.proxy === false ? { proxy: false } : {}),
   };
 }
 
@@ -408,6 +411,7 @@ function normalizeSettings(s) {
     notifyEvents: Array.isArray(s.notifyEvents) ? s.notifyEvents.filter((x) => typeof x === 'string').slice(0, 40) : null,
     pages,
     groupPages: cleanGroupPages(s.groupPages, pages),
+    npmAutoSince: typeof s.npmAutoSince === 'string' && Number.isFinite(Date.parse(s.npmAutoSince)) ? new Date(s.npmAutoSince).toISOString() : '',
   };
 }
 
@@ -448,6 +452,7 @@ function serializeSettings() {
   if (Array.isArray(settings.notifyEvents)) out.notifyEvents = settings.notifyEvents;
   if (settings.pages.length) { out.pages = settings.pages; if (Object.keys(settings.groupPages).length) out.groupPages = settings.groupPages; }
   if (settings.themes.length) out.themes = settings.themes;
+  if (settings.npmAutoSince) out.npmAutoSince = settings.npmAutoSince;
   out.apps = apps;
   out.links = settings.links;
   return out;
@@ -581,7 +586,10 @@ async function buildPayload(ctx) {
     analytics: remote ? { enabled: CFG.analytics } : { enabled: CFG.analytics, ipMode: CFG.analyticsIpMode, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays },
     settingsPage: remote ? null : { restartNeeded: options.describe().restartNeeded },
     cloudflare: remote ? null : { configured: cf.configured, domain: remoteDomain(), service: cf.service, access: cf.accessEmails.length > 0 },
-    npm: remote ? null : { configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost, auto: npm.configured && CFG.npmAutoSync },
+    npm: remote ? null : {
+      configured: npm.configured, url: npm.displayUrl, forwardHost: npm.forwardHost,
+      auto: npm.configured && CFG.npmAutoSync, scope: CFG.npmAutoScope, minutes: CFG.npmSyncMinutes,
+    },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, locked: !!(ctx && ctx.locked && !ctx.canEdit), remote, auth: ctx ? sec.status(ctx) : { enabled: false },
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
@@ -648,22 +656,32 @@ const uptime = require('./uptime')({
 
 /* ------------------------------------------------------------------ Nginx Proxy Manager sync */
 
-// One entry per container that has a web UI and a Remote URL: which public host name should reach which LAN address.
+/*
+ * Every container that could have a proxy host: it has a web UI and a Remote URL, and so a public host name
+ * that should reach a LAN address. Containers hidden from the homepage, and ones set to "no proxy", are
+ * included and flagged rather than left out, so the panel can still show — and remove — a host that exists
+ * for them. `auto` says whether automatic creation would make one for it.
+ */
 async function npmItems() {
   loadSettings();
   const { apps, error } = await getApps();
   if (error) throw new HttpError(502, `Docker scan failed: ${error}`);
   const fwd = npm.forwardHost || 'localhost';
+  const since = Date.parse(settings.npmAutoSince || '') || 0;
   const items = [];
   for (const a of apps.filter((x) => CFG.showSelf || !x.self).map(applySettings)) {
-    if (a.hidden || !a.remoteUrl || !a.url) continue;
+    if (!a.remoteUrl || !a.url) continue;
     try {
       const r = new URL(a.remoteUrl);
       const l = new URL(a.url.replace(/\[HOST\]/gi, fwd));
       if (!/^https?:$/.test(l.protocol)) continue;
+      const off = (settings.apps[a.id] || {}).proxy === false;
+      // "New containers only" means ones first seen after automatic creation was turned on.
+      const inScope = CFG.npmAutoScope === 'all' || (since > 0 && Date.parse(a.firstSeen || '') >= since);
       items.push({
         id: a.id, name: a.name, domain: r.hostname.toLowerCase(), scheme: l.protocol.slice(0, -1),
         host: l.hostname, port: Number(l.port) || (l.protocol === 'https:' ? 443 : 80),
+        hidden: !!a.hidden, off, auto: !a.hidden && !off && inScope,
       });
     } catch { /* unusable address: skip it */ }
   }
@@ -674,15 +692,38 @@ function npmReady() {
   if (!npm.configured) throw new HttpError(400, 'Nginx Proxy Manager is not set up. Set NPM_URL, NPM_USER and NPM_PASSWORD on the container.');
 }
 
-// Optional: create any missing hosts on a timer (never edits or deletes).
+// The panel's view: every candidate, plus hosts under the main domain that no container claims.
+const npmPlan = async () => ({ ...(await npm.plan(await npmItems(), remoteDomain())), forwardHost: npm.forwardHost });
+
+/*
+ * Automatic creation. A one-minute tick reads the settings each time, so turning it on or off, changing the
+ * scope or the interval on the Settings page takes effect without a restart. It only ever creates — it never
+ * removes — and it skips hidden containers and anything set to "no proxy" (which Remove sets).
+ */
+let npmLastRun = 0;
 async function npmAutoSync() {
+  npmLastRun = Date.now();
   try {
-    const made = (await npm.create(await npmItems())).filter((r) => r.ok);
-    if (made.length) events.add({ type: 'npm_created', detail: made.map((r) => r.domain).join(', ') });
-    if (made.length) console.log(`npm sync: created ${made.length} proxy host(s): ${made.map((r) => r.domain).join(', ')}`);
+    const items = (await npmItems()).filter((i) => i.auto);
+    if (!items.length) return;
+    const made = (await npm.create(items)).filter((r) => r.ok);
+    if (made.length) {
+      events.add({ type: 'npm_created', detail: made.map((r) => r.domain).join(', ') });
+      console.log(`npm sync: created ${made.length} proxy host(s) automatically: ${made.map((r) => r.domain).join(', ')}`);
+    }
   } catch (e) {
     console.error(`npm sync: ${e.message}`);
   }
+}
+function npmAutoTick() {
+  if (!npm.configured || !CFG.npmAutoSync) return;
+  loadSettings();
+  if (!settings.npmAutoSince && !settingsError) {
+    // Turned on from the container variable rather than the page: "from now on" starts now.
+    settings.npmAutoSince = new Date().toISOString();
+    saveSettings().catch(() => {});
+  }
+  if (Date.now() - npmLastRun >= Math.max(1, CFG.npmSyncMinutes) * 60e3) npmAutoSync();
 }
 
 /* ------------------------------------------------------------------ Groups */
@@ -996,29 +1037,94 @@ async function handleApi(req, res, rawPath, ctx) {
       // Rebuild the things that hold a connection, so new addresses and tokens are used straight away.
       if (r.changed.some((k) => k.startsWith('NPM_') || k.startsWith('CLOUDFLARE_') || k === 'HOST_IP')) buildServices();
       if (r.changed.includes('CACHE_SECONDS') || r.changed.includes('DOCKER_HOST') || r.changed.includes('SHOW_SELF')) cache.at = 0;
+      // Automatic proxy hosts switched on (or re-scoped): "new containers only" counts from now, and the
+      // first check runs straight away rather than at the next interval.
+      if ((r.changed.includes('NPM_AUTO_SYNC') || r.changed.includes('NPM_AUTO_SCOPE')) && CFG.npmAutoSync) {
+        settings.npmAutoSince = new Date().toISOString();
+        await saveSettings();
+        npmLastRun = 0;
+        setTimeout(npmAutoTick, 1000).unref();
+      }
       console.log(`settings changed from ${ctx.ip}: ${r.changed.join(', ')}`);
       sec.note('security_changed', ctx.ci, `Settings changed: ${r.changed.join(', ')}`);
     }
     return send(res, 200, { ok: true, ...r, ...options.describe() });
   }
 
-  // POST /api/npm/plan  -> what would be created in Nginx Proxy Manager (changes nothing)
-  // POST /api/npm/sync  { "ids": ["sonarr", ...] }  -> create the missing hosts (all of them if "ids" is left out)
+  // POST /api/npm/plan  -> every candidate and what Nginx Proxy Manager has for it (changes nothing)
+  // POST /api/npm/sync  { "ids": ["sonarr", ...] }  -> create those hosts; left out = every missing one that
+  //                     is not hidden and not set to "no proxy". Creating one by hand clears its "no proxy".
   if ((rawPath === '/api/npm/plan' || rawPath === '/api/npm/sync') && m === 'POST') {
     const b = await readJson(req);
     npmReady();
-    const items = await npmItems();
     try {
-      if (rawPath === '/api/npm/plan') return send(res, 200, { ...(await npm.plan(items)), forwardHost: npm.forwardHost });
+      if (rawPath === '/api/npm/plan') return send(res, 200, await npmPlan());
+      const items = await npmItems();
       const only = Array.isArray(b.ids) ? new Set(b.ids.filter((x) => typeof x === 'string')) : null;
-      const results = await npm.create(items, only);
+      const pool = only ? items.filter((i) => only.has(i.id)) : items.filter((i) => !i.hidden && !i.off);
+      const undo = pool.filter((i) => i.off);
+      for (const i of undo) delete entryFor(i.id).proxy;
+      if (undo.length) await saveSettings();
+      const results = await npm.create(pool);
       const madeNow = results.filter((r) => r.ok);
       if (madeNow.length) events.add({ type: 'npm_created', detail: madeNow.map((r) => r.domain).join(', ') });
-      console.log(`npm sync: created ${results.filter((r) => r.ok).length}, failed ${results.filter((r) => !r.ok).length}`);
-      return send(res, 200, { results, ...(await npm.plan(await npmItems())) });
+      console.log(`npm sync: created ${madeNow.length}, failed ${results.length - madeNow.length} (from ${ctx.ip})`);
+      return send(res, 200, { results, ...(await npmPlan()) });
     } catch (e) {
+      if (e instanceof HttpError) throw e;
       throw new HttpError(502, e.message);
     }
+  }
+
+  // POST /api/npm/remove { "ids": ["sonarr"], "hosts": [12] }  -> delete proxy hosts from Nginx Proxy Manager.
+  // Only what the preview itself offers: a host that forwards to that container ("ids"), or a host under the
+  // main domain that no container uses ("hosts"). A host that sends its traffic elsewhere is never touched.
+  // A container whose host is removed is set to "no proxy", so automatic creation won't put it back.
+  if (rawPath === '/api/npm/remove' && m === 'POST') {
+    const b = await readJson(req);
+    npmReady();
+    const ids = Array.isArray(b.ids) ? b.ids.filter((x) => typeof x === 'string' && VALID_ID.test(x)) : [];
+    const hostIds = Array.isArray(b.hosts) ? b.hosts.map(Number).filter((n) => Number.isInteger(n) && n > 0) : [];
+    if (!ids.length && !hostIds.length) throw new HttpError(400, 'Nothing to remove');
+    try {
+      const p = await npm.plan(await npmItems(), remoteDomain());
+      const allowed = new Map();
+      for (const r of p.rows) {
+        if (r.status === 'exists' && ids.includes(r.id)) allowed.set(r.hostId, r);
+        if (r.status === 'orphan' && hostIds.includes(r.hostId)) allowed.set(r.hostId, r);
+      }
+      if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only a proxy host that forwards to that container, or one under your main domain that no container uses.');
+      const results = await npm.remove([...allowed.keys()]);
+      const gone = [];
+      for (const x of results) {
+        const row = allowed.get(x.hostId);
+        Object.assign(x, { id: row.id, domain: row.domain });
+        if (!x.ok) continue;
+        gone.push(row.domain);
+        if (row.status === 'exists') entryFor(row.id).proxy = false;
+      }
+      if (gone.length) {
+        await saveSettings();
+        events.add({ type: 'npm_removed', detail: gone.join(', ') });
+        console.log(`npm: removed ${gone.length} proxy host(s) from ${ctx.ip}: ${gone.join(', ')}`);
+      }
+      return send(res, 200, { results, refused: ids.length + hostIds.length - allowed.size, ...(await npmPlan()) });
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(502, e.message);
+    }
+  }
+
+  // POST /api/npm/proxy { "id": "sonarr", "allow": false }  -> "no proxy" on or off for one container.
+  // "No proxy" means it is never created for it: not automatically, and not by Create all.
+  if (rawPath === '/api/npm/proxy' && m === 'POST') {
+    const b = await readJson(req);
+    if (typeof b.id !== 'string' || !VALID_ID.test(b.id) || typeof b.allow !== 'boolean') throw new HttpError(400, 'Expected { "id": "<container>", "allow": true|false }');
+    if (!settings.apps[b.id]) throw new HttpError(404, 'No such container');
+    if (b.allow) delete settings.apps[b.id].proxy; else settings.apps[b.id].proxy = false;
+    await saveSettings();
+    if (!npm.configured) return send(res, 200, { ok: true });
+    try { return send(res, 200, await npmPlan()); } catch (e) { throw new HttpError(502, e.message); }
   }
 
   // POST /api/cloudflare/plan   -> what would be added in Cloudflare (changes nothing)
@@ -1521,10 +1627,11 @@ sec.init().then(() => server.listen(CFG.port, () => {
   });
   if (CFG.uptimeChecks) uptime.start();
   if (npm.configured && CFG.npmAutoSync) {
-    console.log(`npm sync: automatic, every ${CFG.npmSyncMinutes} min, creates missing hosts only (${npm.displayUrl})`);
-    setTimeout(npmAutoSync, 20000).unref();
-    setInterval(npmAutoSync, CFG.npmSyncMinutes * 60 * 1000).unref();
+    console.log(`npm sync: automatic, every ${CFG.npmSyncMinutes} min, ${CFG.npmAutoScope === 'all' ? 'every app with a web page' : 'new containers only'} (${npm.displayUrl})`);
   }
+  // Ticks every minute whether or not automatic creation is on, so it can be switched on from the page.
+  setTimeout(npmAutoTick, 20000).unref();
+  setInterval(npmAutoTick, 60e3).unref();
 })).catch((e) => { console.error('Could not start the security layer:', e); process.exit(1); });
 
 for (const sig of ['SIGTERM', 'SIGINT']) {

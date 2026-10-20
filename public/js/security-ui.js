@@ -27,7 +27,7 @@ const SEC_LABELS = {
   login_new_country: 'New country', password_changed: 'Password changed', twofa_changed: 'Two-factor changed',
   recovery_used: 'Recovery code used', geo_blocked: 'Blocked by country', edit_blocked: 'Edit refused (remote)',
   uptime_down: 'Address down', uptime_up: 'Address back', container_stopped: 'Container stopped',
-  update_available: 'Update available', npm_created: 'NPM hosts created', cloudflare_changed: 'Cloudflare changed',
+  update_available: 'Update available', npm_created: 'NPM hosts created', npm_removed: 'NPM hosts removed', cloudflare_changed: 'Cloudflare changed',
 };
 const SEC_BAD = new Set(['login_fail', 'lockout', 'geo_blocked', 'edit_blocked', 'uptime_down', 'recovery_used', 'login_new_country', 'container_stopped']);
 

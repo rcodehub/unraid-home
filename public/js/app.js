@@ -346,26 +346,92 @@ function remoteBox(d) {
   return box;
 }
 
-/* Nginx Proxy Manager sync: preview, then create the missing proxy hosts. */
-const npmState = { plan: null, results: null, busy: false, error: '', picked: new Set() };
+/*
+ * Nginx Proxy Manager: every app that could have a proxy host and what NPM has for it. Create what is
+ * missing, remove what should not be reachable, and mark apps "no proxy" so they are never created.
+ */
+const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null };
 
-async function npmCall(kind) {
+async function npmCall(kind, body) {
   npmState.busy = true; npmState.error = ''; render();
   try {
-    const ids = kind === 'sync' ? [...npmState.picked] : undefined;
-    const r = await api('POST', `api/npm/${kind}`, kind === 'sync' ? { ids } : {});
+    const r = await api('POST', `api/npm/${kind}`, body || {});
     npmState.plan = { rows: r.rows, counts: r.counts, forwardHost: r.forwardHost || (npmState.plan && npmState.plan.forwardHost) };
     npmState.results = r.results || null;
-    npmState.picked = new Set(r.rows.filter((x) => x.status === 'new').map((x) => x.id));
-    if (r.results) {
+    npmState.kind = kind;
+    npmState.confirm = null;
+    // Ticked to start with: missing hosts for apps that are on the homepage and not set to "no proxy".
+    npmState.picked = new Set(r.rows.filter((x) => x.status === 'new' && !x.hidden && !x.off).map((x) => x.id));
+    if (r.results && (kind === 'sync' || kind === 'remove')) {
       const ok = r.results.filter((x) => x.ok).length, bad = r.results.length - ok;
-      toast(bad ? `Created ${ok}, ${bad} failed` : `Created ${ok} proxy host${ok === 1 ? '' : 's'}`);
+      const verb = kind === 'sync' ? 'Created' : 'Removed';
+      toast(bad ? `${verb} ${ok}, ${bad} failed` : `${verb} ${ok} proxy host${ok === 1 ? '' : 's'}`);
     }
+    if (kind === 'proxy') toast(body.allow ? 'Proxy host allowed again' : 'Set to no proxy: it will not be created');
   } catch (e) {
     npmState.error = e.message;
   } finally {
     npmState.busy = false; render();
   }
+}
+
+function npmButton(text, cls, onClick) {
+  const b = el('button', `btn small${cls ? ` ${cls}` : ''}`, text);
+  b.type = 'button'; b.disabled = npmState.busy;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function npmRow(r, n, failed, made) {
+  const reachableHidden = r.status === 'exists' && r.hidden;
+  const warn = reachableHidden || r.status === 'orphan';
+  const look = r.status === 'orphan' ? 'differs' : r.status;
+  const row = el('div', `npm-row npm-${look}${warn ? ' npm-warn' : ''}${r.off ? ' npm-off' : ''}`);
+  if (r.status === 'new' && !r.off) {
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = npmState.picked.has(r.id);
+    cb.setAttribute('aria-label', `Create ${r.domain}`);
+    cb.addEventListener('change', () => { if (cb.checked) npmState.picked.add(r.id); else npmState.picked.delete(r.id); render(); });
+    row.append(cb);
+  } else row.append(el('span', 'npm-pad'));
+
+  const main = el('div', 'npm-main');
+  main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}`));
+  const note = (t, cls) => main.append(el('div', `npm-note${cls ? ` ${cls}` : ''}`, t));
+  if (failed.get(r.id)) note(failed.get(r.id), 'bad');
+  if (reachableHidden) note('Hidden from the homepage, but this proxy host still lets anyone reach it from the internet. Remove it if it should not be reachable.', 'bad');
+  else if (r.hidden && r.status === 'new' && !r.off) note('Hidden from the homepage, so it is not ticked and never created automatically.', 'info');
+  if (r.off && r.status === 'new') note('Set to no proxy: never created, automatically or by Create.', 'info');
+  else if (r.off) note('Set to no proxy, but a host for it exists in Nginx Proxy Manager.', 'bad');
+  if (r.status === 'orphan') note(r.detail, 'bad');
+  else if (r.detail) note(r.detail);
+  if (r.status === 'new' && r.auto && n.auto) note('Will be created automatically at the next check.', 'info');
+
+  const acts = el('div', 'npm-acts');
+  if (npmState.confirm === r.id) {
+    acts.append(el('span', 'npm-ask', 'Delete from NPM?'));
+    acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' ? { hosts: [r.hostId] } : { ids: [r.id] })));
+    acts.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
+  } else {
+    if (r.status === 'exists' || r.status === 'orphan') {
+      const rm = npmButton('Remove', 'danger', () => { npmState.confirm = r.id; render(); });
+      rm.title = r.status === 'orphan' ? 'Delete this proxy host from Nginx Proxy Manager' : 'Delete this proxy host from Nginx Proxy Manager and set the app to no proxy, so it is not created again';
+      acts.append(rm);
+    }
+    if (r.status === 'new' || r.status === 'exists') {
+      if (r.off) acts.append(npmButton('Allow proxy', '', () => npmCall('proxy', { id: r.id, allow: true })));
+      else if (r.status === 'new') {
+        const np = npmButton('No proxy', '', () => npmCall('proxy', { id: r.id, allow: false }));
+        np.title = 'Never create a proxy host for this app, automatically or by Create';
+        acts.append(np);
+      }
+    }
+  }
+  let badge = { new: 'missing', exists: 'in place', differs: 'differs', duplicate: 'duplicate', orphan: 'no container' }[r.status];
+  if (r.status === 'new' && r.off) badge = 'no proxy';
+  if (reachableHidden) badge = 'reachable';
+  if (made.has(r.id)) badge = 'created';
+  row.append(main, acts, el('span', 'npm-badge', badge));
+  return row;
 }
 
 function npmBox(d) {
@@ -374,48 +440,46 @@ function npmBox(d) {
   const box = el('section', 'remote-box npm-box');
   box.append(el('h3', 'npm-title', 'Nginx Proxy Manager'));
   if (!n.configured) {
-    box.append(el('p', 'hint', "Not set up. Add NPM_URL, NPM_USER and NPM_PASSWORD to this container (use a separate NPM user that can manage Proxy Hosts) and this panel will create the proxy hosts for you. NPM_URL is the address of NPM's own admin page, usually port 7818 — not the port it proxies your sites on."));
+    box.append(el('p', 'hint', "Not set up. Add the NPM admin address, user and password on the Settings page (use a separate NPM user that can manage Proxy Hosts) and this panel can create and remove the proxy hosts for you. The address is NPM's own admin page, usually port 7818 — not the port it proxies your sites on."));
     return box;
   }
   box.append(connLine('npm', 'Connection'));
-  box.append(el('p', 'hint', `Creates a proxy host in ${n.url} for every app that has a Remote URL, forwarding to ${n.forwardHost || 'the server'} on the app's port. Hosts that already exist are never changed or deleted.${n.auto ? ' Automatic sync is on: new apps are added every few minutes.' : ''}`));
+  box.append(el('p', 'hint', `Each proxy host in ${n.url} sends an app's internet address to ${n.forwardHost || 'the server'} on its port. Anyone who knows or guesses that address can reach the app, so remove the hosts for apps that should not be reachable. Hosts that send traffic somewhere else are listed but never changed.`));
+  const auto = el('p', 'hint');
+  auto.append(n.auto
+    ? `Automatic creation is on: every ${n.minutes} min, for ${n.scope === 'all' ? 'every app with a web page that has no host yet' : 'containers added since it was turned on'}. Hidden apps and apps set to no proxy are skipped. `
+    : 'Automatic creation is off: nothing is created until you press Create here. ');
+  const chg = el('a', 'app-pw-link', 'Change in Settings'); chg.href = '#';
+  chg.addEventListener('click', (e) => { e.preventDefault(); setState.group = 'npm'; toggleSettings(true); });
+  auto.append(chg);
+  box.append(auto);
 
-  const bar = el('div', 'npm-bar');
-  const prev = el('button', 'btn', npmState.busy ? 'Working…' : (npmState.plan ? 'Refresh preview' : 'Preview'));
-  prev.type = 'button'; prev.disabled = npmState.busy;
-  prev.addEventListener('click', () => npmCall('plan'));
-  bar.append(prev);
   const p = npmState.plan;
-  if (p && p.counts.new) {
+  const bar = el('div', 'npm-bar');
+  const check = el('button', 'btn', npmState.busy ? 'Working…' : (p ? 'Check again' : 'Check for missing hosts'));
+  check.type = 'button'; check.disabled = npmState.busy;
+  check.addEventListener('click', () => npmCall('plan'));
+  bar.append(check);
+  if (p && p.rows.some((r) => r.status === 'new' && !r.off)) {
     const go = el('button', 'btn primary', `Create ${npmState.picked.size} proxy host${npmState.picked.size === 1 ? '' : 's'}`);
     go.type = 'button'; go.disabled = npmState.busy || !npmState.picked.size;
-    go.addEventListener('click', () => npmCall('sync'));
+    go.addEventListener('click', () => npmCall('sync', { ids: [...npmState.picked] }));
     bar.append(go);
   }
   box.append(bar);
   if (npmState.error) box.append(el('p', 'npm-error', npmState.error));
 
   if (p) {
-    if (!p.rows.length) box.append(el('p', 'hint', 'Nothing to create: no app has both a web UI and a Remote URL yet. Set the Remote domain above, or give an app its own Remote URL.'));
+    const rows = p.rows;
+    if (!rows.length) box.append(el('p', 'hint', 'Nothing here yet: no app has both a web page and an internet address. Set the main domain (Settings → Reaching apps from the internet), or give an app its own Remote URL.'));
+    const reach = rows.filter((r) => (r.status === 'exists' && r.hidden) || r.status === 'orphan').length;
+    if (reach) box.append(el('p', 'npm-error', `${reach} proxy host${reach === 1 ? ' is' : 's are'} reachable from the internet for ${reach === 1 ? 'an app' : 'apps'} you hid or that no longer exist${reach === 1 ? 's' : ''}. They are at the top of the list.`));
     const failed = new Map((npmState.results || []).filter((x) => !x.ok).map((x) => [x.id, x.error]));
-    const made = new Set((npmState.results || []).filter((x) => x.ok).map((x) => x.id));
+    const made = new Set(npmState.kind === 'sync' ? (npmState.results || []).filter((x) => x.ok).map((x) => x.id) : []);
+    // Anything reachable that probably should not be goes first, then the rest in address order.
+    const rank = (r) => ((r.status === 'exists' && r.hidden) || r.status === 'orphan' ? 0 : r.status === 'new' && !r.off && !r.hidden ? 1 : 2);
     const list = el('div', 'npm-rows');
-    const label = { new: 'new', exists: 'in place', differs: 'differs', duplicate: 'duplicate' };
-    for (const r of p.rows) {
-      const row = el('div', `npm-row npm-${r.status}`);
-      if (r.status === 'new') {
-        const cb = el('input'); cb.type = 'checkbox'; cb.checked = npmState.picked.has(r.id);
-        cb.setAttribute('aria-label', `Create ${r.domain}`);
-        cb.addEventListener('change', () => { if (cb.checked) npmState.picked.add(r.id); else npmState.picked.delete(r.id); render(); });
-        row.append(cb);
-      } else row.append(el('span', 'npm-pad'));
-      const main = el('div', 'npm-main');
-      main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}  ·  ${r.name}`));
-      const note = failed.get(r.id) || r.detail;
-      if (note) main.append(el('div', 'npm-note', note));
-      row.append(main, el('span', 'npm-badge', made.has(r.id) ? 'created' : label[r.status]));
-      list.append(row);
-    }
+    for (const r of [...rows].sort((a, b) => rank(a) - rank(b))) list.append(npmRow(r, n, failed, made));
     box.append(list);
   }
   return box;

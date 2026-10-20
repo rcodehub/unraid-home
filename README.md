@@ -30,7 +30,7 @@ It is one small Node.js process (no database, no npm dependencies) that stores e
 
 **Automation (optional)**
 - **Remote URLs** generated from one main domain (`https://<container>.example.com`).
-- **Nginx Proxy Manager sync**: creates the proxy host for every app (preview first, create-only).
+- **Nginx Proxy Manager control**: see which apps have a proxy host, create the missing ones, remove the ones that shouldn't be reachable, and mark apps "no proxy". Automatic creation is optional and off by default.
 - **Cloudflare helper**: adds the wildcard DNS record, the tunnel rule and an optional Cloudflare Access login (preview first, add-only).
 
 By default it only reads the Docker API (`GET /containers/json`) and cannot change anything. Start / stop / restart buttons exist but are **off** until you set `DOCKER_CONTROLS=true`.
@@ -321,7 +321,7 @@ Limits and honesty notes:
 
 ### Nginx Proxy Manager sync (Edit mode → Nginx Proxy Manager)
 
-Set `NPM_URL` (the NPM **admin** address — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). **Preview** lists each app's host name and target; **Create** adds the selected ones. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. `NPM_AUTO_SYNC=true` adds hosts for new apps on a timer. It never edits or deletes existing hosts. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
+Set `NPM_URL` (the NPM **admin** address — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). **Check for missing hosts** lists each app's host name and target and what NPM has for it; **Create** adds the ticked ones, **Remove** deletes one from NPM, and **No proxy** keeps an app from ever getting one. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. Automatic creation is off by default and can be turned on in Settings. It never edits a host, and never deletes one that sends traffic elsewhere. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
 
 ### Country and host filtering
 
@@ -360,10 +360,16 @@ If you use [Nginx Proxy Manager](https://nginxproxymanager.com/) behind the tunn
 
 1. In NPM, create a separate user (Users → Add User) with **Proxy Hosts: Manage** and everything else hidden, and **no two-factor login**. Don't reuse your admin account.
 2. On this container set `NPM_URL`, `NPM_USER` and `NPM_PASSWORD`. **`NPM_URL` is the NPM *admin* address** — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — for example `http://192.168.5.105:7818`. Pointing it at the proxy port is the usual mistake; the connection check then reports HTTP 405. `NPM_FORWARD_HOST` is the address NPM should forward to (your Unraid IP); if blank it uses the host in `NPM_URL`.
-3. Open the page from your home network, go to Edit mode and find the **Nginx Proxy Manager** panel at the bottom. **Preview** lists, for every app with a web UI and a Remote URL, the host name it will create (e.g. `sonarr.example.com`) and where it forwards (`http://192.168.5.105:8989`, the app's published port). Untick any you don't want, then **Create**.
+3. Open the page from your home network, go to Edit mode and find the **Nginx Proxy Manager** panel at the bottom. **Check for missing hosts** lists, for every app with a web UI and a Remote URL, the host name (e.g. `sonarr.example.com`), where it forwards (`http://192.168.5.105:8989`, the app's published port) and what NPM has for it. Missing ones for apps on your homepage are ticked; untick any you don't want, then **Create**.
 4. Each host is created like one you'd add by hand: Websockets on, Block Common Exploits on, and **no certificate and no forced HTTPS** (Cloudflare ends TLS; the tunnel reaches NPM over plain HTTP, so forcing HTTPS here would loop). Set `NPM_ACCESS_LIST_ID` to put an NPM access list on every new host.
 
-It only **lists and creates**. A host name that already exists in NPM is never edited or deleted (if it forwards somewhere different the preview marks it **differs** and leaves it alone). Only containers are synced; custom links aren't. The NPM login lives only in these environment variables, never in `settings.json`, and the panel only works from your LAN (not through the tunnel). Set `NPM_AUTO_SYNC=true` to also add hosts for new apps every `NPM_SYNC_MINUTES` (default 10), without any clicking.
+**Anything with a proxy host can be reached by anyone who guesses its address**, whether or not it's on your homepage. Hiding a tile doesn't remove its host, so the panel keeps listing hidden apps and flags any that still have one as **reachable**, at the top of the list. It also lists hosts under your main domain that no container uses any more (**no container**), for example one left behind by a container you deleted.
+
+- **Remove** deletes that proxy host from NPM, after you confirm. It's only offered for a host that forwards to that app, or one under your main domain that no container uses; a host that sends traffic somewhere else (**differs**) is never edited or deleted. Removing an app's host also sets it to **no proxy**, so it isn't quietly created again.
+- **No proxy** means a host is never created for that app, automatically or by **Create**. **Allow proxy** undoes it, and so does creating one for it by hand.
+- **Automatic creation** (Settings → Nginx Proxy Manager, off by default) creates hosts on a timer, every `NPM_SYNC_MINUTES` (default 10). Choose whether it covers **only containers added from now on** (the default: anything already on the server is left for you to decide) or **every app with a web page**, which creates all the missing ones straight away and fills in any that go missing later. Either way it skips hidden apps and apps set to no proxy, and it never removes anything. Changes apply without a restart.
+
+Only containers are synced; custom links aren't. The NPM password is stored in `/config/options.json` (0600) and never sent to the browser, and the panel only works from your LAN (not through the tunnel). The NPM user needs **Proxy Hosts: Manage**, which includes deleting.
 
 Remember each hostname still needs the tunnel route (a wildcard `*.example.com` route to NPM's HTTP port covers them all) and, ideally, a Cloudflare Access policy. `dev/mock-npm.js` is a fake NPM for trying this out without touching the real one.
 
@@ -478,7 +484,8 @@ Almost every option is set on the **Settings page** (see above), which is where 
 | `NPM_URL` / `NPM_USER` / `NPM_PASSWORD` | *(blank)* | NPM **admin** address (its port 81, usually `:7818`, **not** the 80/443 proxy port) and a Proxy-Hosts-only user |
 | `NPM_FORWARD_HOST` | host of `NPM_URL` | Address NPM forwards to (your Unraid IP) |
 | `NPM_ACCESS_LIST_ID` | `0` | NPM access list for created hosts |
-| `NPM_AUTO_SYNC` / `NPM_SYNC_MINUTES` | `false` / `10` | Create hosts for new apps automatically |
+| `NPM_AUTO_SYNC` / `NPM_SYNC_MINUTES` | `false` / `10` | Create proxy hosts automatically, checking every so many minutes |
+| `NPM_AUTO_SCOPE` | `new` | What automatic creation covers: `new` (only containers added after it's turned on) or `all` (every app with a web page, filling in missing ones) |
 | `NPM_INSECURE_TLS` | `false` | Accept a self-signed certificate on an https `NPM_URL` |
 | **Cloudflare** | | |
 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_TUNNEL_ID` | *(blank)* | Enables the Cloudflare helper |
