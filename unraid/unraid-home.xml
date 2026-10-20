@@ -1,6 +1,5 @@
-<?xml version="1.0"?>
 <Container version="2">
-  <Name>unraid-home</Name>
+  <Name>Unraid-Home</Name>
   <Repository>ghcr.io/rcodehub/unraid-home:latest</Repository>
   <Registry/>
   <Network>bridge</Network>
@@ -9,11 +8,11 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/rcodehub/unraid-home/issues</Support>
   <Project>https://github.com/rcodehub/unraid-home</Project>
-    <ReadMe>https://github.com/rcodehub/unraid-home/blob/main/README.md</ReadMe>
+  <ReadMe>https://github.com/rcodehub/unraid-home/blob/main/README.md</ReadMe>
   <Overview>Self-populating homepage for your Unraid server. Scans Docker for containers and shows each one as a tile with its WebUI link, icon and status. Edit mode (from your home network) lets you rename, regroup, pin and hide tiles, add links and pages, and pick themes. Optional: login with authenticator sign-in, alerts (ntfy, Gotify, Discord, webhook, email), uptime and update badges, server stats, and automation for Nginx Proxy Manager and Cloudflare Tunnel so your apps get internet addresses automatically. All settings are optional.&#xD;&#xA;&#xD;&#xA;Almost everything is set on the homepage itself: click Settings (home network only). What you set there is saved in /config/options.json. Only the few values on this template page that the container needs before it can start (the Docker address, proxy trust, the password and the mapped folders) stay here.&#xD;&#xA;&#xD;&#xA;Email alerts with Gmail need an app password (https://myaccount.google.com/apppasswords), not your normal Google password.&#xD;&#xA;&#xD;&#xA;Built entirely by AI (Claude, by Anthropic). Features are tested, but not every situation has been, so do your own due diligence before exposing it to the internet: keep the login on, use a strong password and 2FA, and review your Cloudflare, proxy and firewall settings. Use at your own risk.</Overview>
-  <Category>Tools: Productivity:</Category>
+  <Category>Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
-  <TemplateURL>https://raw.githubusercontent.com/rcodehub/unraid-home/main/unraid/unraid-home.xml</TemplateURL>
+  <TemplateURL>https://raw.githubusercontent.com/rcodehub/unraid-ca-apps/master/templates/unraid-home.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/rcodehub/Unraid-CA-Apps/master/templates/unraid-home.png</Icon>
   <ExtraParams>--security-opt=no-new-privileges:true</ExtraParams>
   <PostArgs/>
