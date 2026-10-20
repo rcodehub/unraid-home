@@ -136,6 +136,20 @@ Changed
   enabled once that channel is actually set up and saved, since the server is what sends the message.
 - The container icon in both Unraid templates now points at the Unraid-CA-Apps repository.
 
+## 1.5.0 — 2026-10-19
+
+Settings now live on the Settings page. The Unraid template keeps only what the container needs before it can start.
+
+Changed
+- The template lists only: the Docker address (`DOCKER_HOST`), `TRUST_PROXY`, the password, and the mapped folders. `STATS_DISKS`, `UPDATE_STATUS_FILE` and `TEMPLATES_DIR` are also template-only, though not listed in the template. These are shown read-only on the Settings page, marked *Unraid template only*.
+- Everything else is set on the Settings page. A new install starts with the defaults and is configured there.
+- Existing containers are unaffected: they keep their variables, and the page's own values still win over them.
+
+Fixed
+- Trying to change a template-only setting on the page is refused, with a message pointing to the template.
+
+Note: Unraid keeps your saved copy of the template, so an existing container keeps its old list of variables. That is harmless.
+
 ## 1.4.2 — 2026-10-19
 
 Fixed — this one could lock you out

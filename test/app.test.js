@@ -359,6 +359,7 @@ test('home network needs no login by default; the internet always does', async (
   // and back off again
   assert.equal((await anon('PUT', '/api/options', { options: { REQUIRE_LOGIN_LAN: null, SESSION_TIMEOUT_LAN: null } })).status, 200);
   assert.equal((await client('http://127.0.0.1:18640')('GET', '/api/home')).status, 200);
+  await sleep(300); // the save is written in the background
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 'options.json'), 'utf8')).options;
   assert.ok(!('REQUIRE_LOGIN_LAN' in saved), 'a reset setting should fall back to the container variable');
 });
@@ -532,6 +533,31 @@ test('visitor history can be turned off, and addresses can be masked', async () 
   const a = (await m('GET', '/api/analytics?days=1')).json;
   assert.ok(a.ips.some((x) => x.name === '203.0.113.0'), JSON.stringify(a.ips));
   assert.ok(!a.ips.some((x) => x.name === '203.0.113.77'));
+});
+
+test('template-only settings come from the container and cannot be changed on the page', async () => {
+  const dir = path.join(tmp, 'tmpl');
+  start('server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', AUTH: 'off', PORT: '18662', CONFIG_DIR: dir, TRUST_PROXY: 'false', TITLE: 'From Template' });
+  await waitFor('http://127.0.0.1:18662/api/health');
+  const c = client('http://127.0.0.1:18662');
+  const all = (await c('GET', '/api/options')).json;
+  const find = (key) => all.groups.flatMap((g) => g.options).find((o) => o.key === key);
+  const trust = find('TRUST_PROXY');
+  assert.equal(trust.locked, true);
+  assert.equal(trust.source, 'container');
+  assert.equal(trust.value, false);
+  assert.equal(find('TITLE').locked, false);
+  // Refused on the page, and nothing is written for it.
+  const refused = await c('PUT', '/api/options', { options: { TRUST_PROXY: true } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /Unraid template/);
+  // Ordinary settings still change.
+  assert.equal((await c('PUT', '/api/options', { options: { TITLE: 'Page Wins' } })).status, 200);
+  await sleep(300);
+  const saved = JSON.parse(fs.readFileSync(path.join(dir, 'options.json'), 'utf8')).options;
+  assert.equal(saved.TRUST_PROXY, undefined);
+  assert.equal(saved.TITLE, 'Page Wins');
+  assert.equal((await c('GET', '/api/options')).json.groups.flatMap((g) => g.options).find((o) => o.key === 'TITLE').value, 'Page Wins');
 });
 
 test('settings file in /config fills in options (and wins over container variables)', async () => {

@@ -74,6 +74,17 @@ function setField(o, active) {
   const label = el('label', 'set-label', o.label);
   label.htmlFor = id;
   head.append(label);
+  // Settings the container needs from its Unraid template: shown, not editable here.
+  if (o.locked) {
+    head.append(el('span', 'set-tag', 'Unraid template only'));
+    row.append(head);
+    const shown = o.secret ? (o.isSet ? 'set (hidden)' : 'not set') : (o.value === null || o.value === '' ? '(blank)' : String(o.value));
+    const locked = el('div', 'set-control');
+    locked.append(el('code', null, shown));
+    row.append(locked);
+    row.append(el('p', 'set-help', `${o.help ? `${o.help} ` : ''}To change it, edit the template and restart the container.`));
+    return row;
+  }
   if (setState.dirty.has(o.key)) head.append(el('span', 'set-tag changed', 'unsaved'));
   else if (o.source === 'container') head.append(el('span', 'set-tag', 'from the container'));
   if (o.restart) head.append(el('span', 'set-tag', 'needs a restart'));
@@ -157,7 +168,7 @@ function settingsBox(d) {
   if (!setState.data) { setLoad(); box.append(el('p', 'hint', 'Loading settings…')); return box; }
 
   const data = setState.data;
-  box.append(el('p', 'hint', `Everything the container can be configured with. What you set here is kept in ${data.file} and wins over the container's variables, so you do not have to edit the Unraid template again. Reset on a setting hands it back to the variable (or the built-in default). The login password is not here — use Change password in the Security panel.`));
+  box.append(el('p', 'hint', `What you set here is kept in ${data.file}, so you do not have to edit the Unraid template again. Reset on a setting hands it back to the variable (or the built-in default). Settings marked "Unraid template only" are the few the container needs before it can start, so they are changed in the template. The login password is not here — use Change password in the Security panel.`));
 
   if (data.restartNeeded && data.restartNeeded.length) {
     const warn = el('p', 'set-restart');

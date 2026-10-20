@@ -198,7 +198,9 @@ Everything the container can be configured with is also editable on the page: cl
 2. The container variable from the Unraid template
 3. The built-in default
 
-**On the very first start** every variable your template actually sets is copied into `options.json`, so the Settings page opens showing the configuration you already have rather than a page of defaults. From then on the page is in charge: editing the template again will not override something you changed on the page. **Reset** next to any setting forgets the page's value and hands that one setting back to the variable (or the default). A setting still coming from the template is marked *from the container*.
+The exceptions are the few settings marked *Unraid template only* (the Docker address `DOCKER_HOST`, `TRUST_PROXY`, and the mapped folders `STATS_DISKS`, `UPDATE_STATUS_FILE`, `TEMPLATES_DIR`). They always come from the template, so the Settings page shows them read-only. The container needs them before it can read anything else, and changing one means editing the template and restarting.
+
+**On the very first start** every variable your template actually sets is copied into `options.json`, so an existing install keeps the configuration it already has. The current template sets only the few template-only settings, so a new install starts with defaults and is configured on the page. From then on the page is in charge: editing the template again will not override something you changed on the page. **Reset** next to any setting forgets the page's value and hands that one setting back to the variable (or the default). A setting still coming from the template is marked *from the container*.
 
 **Taking effect.** Most settings apply on the next request — change the title, the country filter or a Cloudflare token and it is live. A few are read once when the container starts: those are marked *needs a restart* and listed in a notice at the top after you save them.
 
@@ -414,10 +416,7 @@ Nothing else. No images, no exec, no volumes, no `/info`, no events.
 
 ## All settings
 
-Every option is a **container variable** (in the Unraid template: *Docker → unraid-home → Edit*). All are optional. Anything that can also be changed on the page is marked; the page's value wins over the variable.
-
-Every one of these is also editable on the **Settings page** (see above), which is usually easier than
-editing the template. A value set there wins over the variable.
+Almost every option is set on the **Settings page** (see above), which is where to change them. The Unraid template now lists only the few values the container needs before it can start: `DOCKER_HOST`, `TRUST_PROXY`, `PASSWORD`, and the mapped folders. Every other variable below still works if your container already has it, and the page's own value wins over it.
 
 | Variable | Default | What it does |
 |---|---|---|

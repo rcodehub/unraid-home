@@ -7,10 +7,13 @@
  * documented from it, and the server reads its configuration through it. Adding a future option means
  * adding one entry here — nothing else needs to know about it.
  *
- * Where a value comes from, highest priority first:
- *   1. /config/options.json   what was set on the Settings page
- *   2. the container variable  (the Unraid template)
- *   3. the default in SCHEMA
+ * Where a value comes from:
+ *   - TEMPLATE_ONLY settings (below) always come from the container variable, or the default. The page
+ *     shows them read-only, because the container needs them before it can read anything else.
+ *   - Every other setting, highest priority first:
+ *     1. /config/options.json   what was set on the Settings page
+ *     2. the container variable  (the Unraid template)
+ *     3. the default in SCHEMA
  *
  * On the very first start, every container variable that is actually set is copied into options.json,
  * so the page starts out showing exactly what the template configured. After that the page is in charge:
@@ -169,6 +172,10 @@ for (const g of GROUPS) for (const o of g.options) BY_KEY.set(o.key, { ...o, gro
 // Set by the container only; never offered on the page.
 const FIXED = new Set(['PORT', 'CONFIG_DIR', 'PASSWORD', 'CLOUDFLARE_API_BASE', 'NOTIFY_EVENTS']);
 
+// Set in the Unraid template and never on the page: how this container is wired to Docker, to a reverse
+// proxy and to the folders mapped into it. Changing one means editing the template and restarting.
+const TEMPLATE_ONLY = new Set(['DOCKER_HOST', 'TRUST_PROXY', 'STATS_DISKS', 'UPDATE_STATUS_FILE', 'TEMPLATES_DIR']);
+
 const isSetInEnv = (k) => process.env[k] !== undefined && process.env[k] !== '';
 
 function coerce(opt, v) {
@@ -225,7 +232,7 @@ module.exports = function createOptions({ configDir }) {
       seeded = true;
       for (const [k, v] of Object.entries(existing)) {
         const o = BY_KEY.get(k);
-        if (!o) continue; // eslint-disable-line no-continue
+        if (!o || TEMPLATE_ONLY.has(k)) continue; // eslint-disable-line no-continue
         const c = coerce(o, v);
         if (c !== null) values[k] = c;
       }
@@ -234,7 +241,7 @@ module.exports = function createOptions({ configDir }) {
     // First start: take everything the container template actually set, so the Settings page opens
     // showing the configuration you already have rather than a page of defaults.
     for (const [k, o] of BY_KEY) {
-      if (!isSetInEnv(k)) continue; // eslint-disable-line no-continue
+      if (TEMPLATE_ONLY.has(k) || !isSetInEnv(k)) continue; // eslint-disable-line no-continue
       const c = coerce(o, process.env[k]);
       if (c !== null) values[k] = c;
     }
@@ -247,11 +254,14 @@ module.exports = function createOptions({ configDir }) {
   function get(key) {
     const o = BY_KEY.get(key);
     if (!o) return undefined;
-    if (Object.prototype.hasOwnProperty.call(values, key)) return values[key];
+    if (!TEMPLATE_ONLY.has(key) && Object.prototype.hasOwnProperty.call(values, key)) return values[key];
     if (isSetInEnv(key)) { const c = coerce(o, process.env[key]); if (c !== null) return c; }
     return o.def;
   }
-  const source = (key) => (Object.prototype.hasOwnProperty.call(values, key) ? 'page' : (isSetInEnv(key) ? 'container' : 'default'));
+  const source = (key) => {
+    if (!TEMPLATE_ONLY.has(key) && Object.prototype.hasOwnProperty.call(values, key)) return 'page';
+    return isSetInEnv(key) ? 'container' : 'default';
+  };
 
   const str = (key) => String(get(key) === undefined || get(key) === null ? '' : get(key));
   const bool = (key) => get(key) === true;
@@ -267,6 +277,7 @@ module.exports = function createOptions({ configDir }) {
     const errors = [];
     for (const [k, raw] of Object.entries(patch || {})) {
       const o = BY_KEY.get(k);
+      if (TEMPLATE_ONLY.has(k)) { errors.push(`${o.label} is set in the Unraid template. Change it there and restart the container.`); continue; } // eslint-disable-line no-continue
       if (!o || FIXED.has(k)) { errors.push(`${k} is not a setting that can be changed here`); continue; } // eslint-disable-line no-continue
       if (raw === undefined) continue; // eslint-disable-line no-continue
       const before = get(k);
@@ -317,6 +328,7 @@ module.exports = function createOptions({ configDir }) {
             value: secret ? null : get(o.key),
             def: secret ? null : o.def,
             source: source(o.key),
+            locked: TEMPLATE_ONLY.has(o.key),
           };
         }),
       })),
