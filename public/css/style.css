@@ -709,3 +709,10 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .px-autotoggle:has(input:not(:checked)) { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
 .px-confirm-add { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--surface)); }
 .px-confirm-add strong { color: var(--text); }
+
+/* Internet view: Internet / Home network links */
+.link-mode { flex: none; }
+.link-mode[hidden] { display: none; }
+.link-mode button { padding: 7px 12px; white-space: nowrap; }
+.link-mode button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.link-hint { margin: 4px 4px 10px; }

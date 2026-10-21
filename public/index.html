@@ -27,6 +27,10 @@
         <option value="columns">Groups: side by side</option>
         <option value="free">Groups: free-form</option>
       </select>
+      <div id="link-mode" class="tp-seg link-mode" role="group" aria-label="Which links the tiles open" hidden>
+        <button type="button" data-lm="internet" aria-pressed="false" title="Open apps by their internet addresses">Internet</button>
+        <button type="button" data-lm="home" aria-pressed="false" title="Open apps by their home-network addresses (only works while you are at home)">Home network</button>
+      </div>
       <button id="mode-toggle" type="button" class="btn icon-only" aria-pressed="false" title="Toggle dark mode">☾</button>
       <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false">Theme</button>
       <button id="add-link" type="button" class="btn" hidden>+ Add link</button>

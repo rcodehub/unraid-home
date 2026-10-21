@@ -59,6 +59,8 @@ const notify = require('./notify')({ events, selected: () => settings.notifyEven
 let cf; let npm;
 // Cached result of the "can we reach NPM / Cloudflare" checks (see connectionStatus below).
 const connCache = { at: 0, running: null, data: null };
+// Nginx Proxy Manager's host list, kept for filtering the internet view (see npmHostsFresh).
+const npmSeen = { at: 0, have: null, running: null };
 function buildServices() {
   cf = require('./cloudflare')({
     token: CFG.cfToken, accountId: CFG.cfAccount, zoneId: CFG.cfZone, tunnelId: CFG.cfTunnel, apiBase: CFG.cfApiBase || undefined,
@@ -70,6 +72,7 @@ function buildServices() {
     accessListId: CFG.npmAccessList, insecure: CFG.npmInsecure,
   });
   connCache.at = 0; connCache.data = null;
+  npmSeen.at = 0; npmSeen.have = null;
 }
 buildServices();
 const SETTINGS_FILE = path.join(CFG.configDir, 'settings.json');
@@ -516,14 +519,87 @@ function applySettings(app) {
   // Stopped containers report no port mappings, so their live URL is unreliable; use the remembered one.
   if (app.state !== 'running' && e.detected.url) auto.url = e.detected.url;
   // Remote URL: the container's own label, else (if a domain is set) https://<container-name>.<domain> for anything with a web UI.
-  if (!auto.remoteUrl && (auto.url || e.custom.url)) auto.remoteUrl = autoRemoteUrl(app.id);
+  let fromDomain = false;
+  if (!auto.remoteUrl && (auto.url || e.custom.url)) { auto.remoteUrl = autoRemoteUrl(app.id); fromDomain = !!auto.remoteUrl; }
   const out = { ...app, auto, custom: { ...e.custom }, firstSeen: e.firstSeen || null };
   for (const k of EDITABLE) out[k] = e.custom[k] || auto[k];
   out.url = out.url || null;
   if (e.custom.remoteUrl === '-') out.remoteUrl = ''; // "-" = keep this tile off the remote view
+  // The address was made up from the main domain, not typed in or set by a label: the internet view only
+  // trusts it when Nginx Proxy Manager really has a host for it (REMOTE_ONLY_PROXIED).
+  out.remoteAuto = fromDomain && !e.custom.remoteUrl;
   out.hidden = typeof e.hidden === 'boolean' ? e.hidden : app.hidden;
   out.pinned = e.pinned === true;
   return out;
+}
+
+/*
+ * Nginx Proxy Manager's host list for the internet view. Read at most once a minute (and again straight
+ * after any change on the Proxies page). A page load never waits for it once there is a list: it gets the
+ * last one while a fresh one loads. Only the very first time does it wait, for up to four seconds.
+ */
+function npmHostsFresh(maxAgeMs = 60e3) {
+  if (!npm.configured) return Promise.resolve(null);
+  if (npmSeen.have && Date.now() - npmSeen.at < maxAgeMs) return Promise.resolve(npmSeen.have);
+  if (!npmSeen.running) {
+    npmSeen.running = npm.hosts()
+      .then((have) => { npmSeen.have = have; npmSeen.at = Date.now(); return have; })
+      .catch((e) => {
+        console.error(`npm: could not list proxy hosts for the internet view: ${e.message}`);
+        npmSeen.at = Date.now() - maxAgeMs + 15e3; // try again in 15 seconds
+        return npmSeen.have;
+      })
+      .finally(() => { npmSeen.running = null; });
+  }
+  if (npmSeen.have) return Promise.resolve(npmSeen.have);
+  return Promise.race([npmSeen.running, new Promise((r) => { setTimeout(() => r(null), 4000).unref(); })]);
+}
+
+/*
+ * Home-network links on the internet view need the server's LAN address. HOST_IP if it is set, otherwise
+ * the address you last opened the homepage by from home (a private IPv4 address or a plain LAN name such
+ * as "tower" or "tower.local"). Kept in memory only.
+ */
+let lastLanHost = '';
+const PRIVATE_V4 = /^(10\.\d{1,3}|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}$/;
+function rememberLanHost(hostHeader) {
+  const h = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '');
+  if (PRIVATE_V4.test(h) || /^[a-z0-9-]{1,63}(\.(local|lan|home|internal|home\.arpa))?$/.test(h)) {
+    if (h !== 'localhost') lastLanHost = h;
+  }
+}
+
+/*
+ * "Probably at home": the visitor's public address matches the server's own. Only used to choose which
+ * links the internet view starts on. It grants nothing: providers that put many customers behind one
+ * address (CGNAT) would match too, so the visitor still needs the password and still has no Edit.
+ */
+const myPublic = { v4: '', v6: '', at: 0 };
+let publicIpBusy = false;
+async function refreshPublicIp() {
+  if (!CFG.remoteLanLinks || publicIpBusy) return;
+  publicIpBusy = true;
+  const urls = env('PUBLIC_IP_URL', '') ? [env('PUBLIC_IP_URL', '')] : ['https://1.1.1.1/cdn-cgi/trace', 'https://[2606:4700:4700::1111]/cdn-cgi/trace'];
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { signal: AbortSignal.timeout(5000) });
+      const m = (await r.text()).match(/^ip=([0-9a-f.:]+)$/im);
+      if (!m) continue;
+      if (m[1].includes(':')) myPublic.v6 = m[1].toLowerCase(); else myPublic.v4 = m[1];
+    } catch { /* no IPv6, or offline: fine */ }
+  }
+  myPublic.at = Date.now();
+  publicIpBusy = false;
+}
+function probablyHome(ip) {
+  const a = String(ip || '').toLowerCase().replace(/^::ffff:/, '');
+  if (!a) return false;
+  if (myPublic.v4 && a === myPublic.v4) return true;
+  if (myPublic.v6 && a.includes(':')) {
+    const p64 = (x) => x.split(':').slice(0, 4).join(':');
+    return p64(a) === p64(myPublic.v6);
+  }
+  return false;
 }
 
 async function buildPayload(ctx) {
@@ -549,7 +625,7 @@ async function buildPayload(ctx) {
   if (CFG.unraidLink) {
     links.unshift({
       id: 'unraid', builtin: true, name: 'Unraid', url: 'http://[HOST]/', group: settings.unraidGroup || UNRAID_GROUP,
-      icon: 'https://raw.githubusercontent.com/rcodehub/Unraid-CA-Apps/master/templates/unraid-home.png',
+      icon: 'https://raw.githubusercontent.com/rcodehub/Unraid-CA-Apps/refs/heads/main/templates/unraid-home.png',
       description: 'Server dashboard',
     });
   }
@@ -564,12 +640,42 @@ async function buildPayload(ctx) {
     shownApps = list.map((a) => ({ ...a, remoteStatus: uptime.get(a.id) }));
     shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id) }));
   }
+  let remoteLinks = null;
   if (remote) {
-    // Over the internet only tiles with a Remote URL appear, and they link to that address, so the
-    // payload carries no LAN addresses, container images, settings or error details.
-    const slim = (x) => ({ id: x.id, name: x.name, url: x.remoteUrl, pinned: !!x.pinned, icon: x.icon, group: x.group, description: x.description || '', summary: x.summary || '', state: x.state, status: '' });
-    shownApps = list.filter((a) => a.remoteUrl && !a.hidden).map(slim);
-    shownLinks = links.filter((l) => l.remoteUrl && !l.builtin).map(slim);
+    /*
+     * Over the internet only tiles with a Remote URL appear, and they link to that address, so the payload
+     * carries no container images, settings or error details. When Nginx Proxy Manager is set up, an
+     * address made up from the main domain only counts if NPM has a host that reaches that app; one you
+     * typed yourself always counts. Someone signed in with the password can also get each app's LAN
+     * address, for the Home network switch; nobody else ever sees a LAN address.
+     */
+    let proxied = null;
+    if (npm.configured && CFG.remoteOnlyProxied) {
+      const have = await npmHostsFresh();
+      let byId = new Map();
+      try { byId = new Map((await npmItems()).map((i) => [i.id, i])); } catch { /* Docker scan failed: nothing proven */ }
+      proxied = (a) => { const it = byId.get(a.id); return !!(have && it && npm.matchOf(it, have) === 'exists'); };
+    }
+    const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
+    const signedIn = !!(ctx && ctx.authed && !ctx.bypass);
+    const lanHost = CFG.hostIp || lastLanHost;
+    const lanOn = signedIn && CFG.remoteLanLinks && !!lanHost;
+    const lanOf = (u) => {
+      if (!lanOn || !u) return '';
+      const h = lanHost.includes(':') && !lanHost.startsWith('[') ? `[${lanHost}]` : lanHost;
+      const v = u.replace(/\[HOST\]/gi, h);
+      return /^https?:\/\//i.test(v) ? v : '';
+    };
+    const slim = (x, internet) => ({
+      id: x.id, name: x.name, url: internet ? x.remoteUrl : '', pinned: !!x.pinned, icon: x.icon, group: x.group,
+      description: x.description || '', summary: x.summary || '', state: x.state, status: '',
+      internet, ...(lanOn ? { lanUrl: lanOf(x.url) } : {}),
+    });
+    const keep = (x) => x.internet || !!x.lanUrl;
+    shownApps = list.filter((a) => !a.hidden).map((a) => slim(a, internetOk(a))).filter(keep);
+    shownLinks = links.filter((l) => !l.builtin || lanOn).map((l) => slim(l, !!l.remoteUrl && !l.builtin)).filter(keep);
+    if (lanOn && !myPublic.at) refreshPublicIp(); // first signed-in visit: look it up now, not in 30 minutes
+    remoteLinks = { lan: lanOn && [...shownApps, ...shownLinks].some((x) => x.lanUrl), home: lanOn && probablyHome(ctx && ctx.ip) };
     shownMissing = [];
     const used = new Set([...shownApps, ...shownLinks].map((x) => x.group));
     shownGroups = groups.filter((g) => used.has(g));
@@ -593,6 +699,7 @@ async function buildPayload(ctx) {
       auto: npm.configured && CFG.npmAutoSync, scope: CFG.npmAutoScope, minutes: CFG.npmSyncMinutes,
     },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, locked: !!(ctx && ctx.locked && !ctx.canEdit), remote, auth: ctx ? sec.status(ctx) : { enabled: false },
+    remoteLinks,
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
@@ -925,7 +1032,10 @@ async function handleApi(req, res, rawPath, ctx) {
   const m = req.method;
   if (rawPath === '/api/health') return send(res, 200, { ok: true });
   if (await sec.handleAuthApi(req, res, rawPath, ctx, { send, readJson, HttpError })) return undefined;
-  if (rawPath === '/api/home' && m === 'GET') return send(res, 200, await buildPayload(ctx));
+  if (rawPath === '/api/home' && m === 'GET') {
+    if (!ctx.remote) rememberLanHost(req.headers.host);
+    return send(res, 200, await buildPayload(ctx));
+  }
 
   // GET /api/activity — recent sign-ins, lockouts, alerts-worthy events (your home network only)
   if (rawPath === '/api/activity' && m === 'GET') {
@@ -1062,6 +1172,7 @@ async function handleApi(req, res, rawPath, ctx) {
     const b = await readJson(req);
     npmReady();
     try {
+      npmSeen.at = 0; // the internet view re-reads NPM too
       if (rawPath === '/api/npm/plan') return send(res, 200, await npmPlan());
       const items = await npmItems();
       const only = Array.isArray(b.ids) ? new Set(b.ids.filter((x) => typeof x === 'string')) : null;
@@ -1105,6 +1216,7 @@ async function handleApi(req, res, rawPath, ctx) {
       if (all && !allowed.size) throw new HttpError(400, 'There are no proxy hosts for your apps to remove.');
       if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only the proxy host for one of your apps\' addresses, or one under your main domain that no container uses.');
       const results = await npm.remove([...allowed.keys()]);
+      npmSeen.at = 0;
       const gone = [];
       for (const x of results) {
         const row = allowed.get(x.hostId);
@@ -1645,6 +1757,9 @@ sec.init().then(() => server.listen(CFG.port, () => {
   if (npm.configured && CFG.npmAutoSync) {
     console.log(`npm sync: automatic, every ${CFG.npmSyncMinutes} min, ${CFG.npmAutoScope === 'all' ? 'every app with a web page' : 'new containers only'} (${npm.displayUrl})`);
   }
+  // The server's public address, for the internet view's "probably at home" guess. Every 30 minutes.
+  setTimeout(refreshPublicIp, 5000).unref();
+  setInterval(refreshPublicIp, 30 * 60e3).unref();
   // Ticks every minute whether or not automatic creation is on, so it can be switched on from the page.
   setTimeout(npmAutoTick, 20000).unref();
   setInterval(npmAutoTick, 60e3).unref();

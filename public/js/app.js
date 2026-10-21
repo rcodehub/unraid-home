@@ -3,6 +3,9 @@
 const $ = (s, root = document) => root.querySelector(s);
 const state = { data: null, edit: false, visitors: false, settings: false, proxies: false, query: '', editing: null, page: '' };
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
+// Internet view, signed in: which links the tiles open. Remembered per browser once chosen; until then the
+// server's guess (are you at home?) decides.
+try { state.linkMode = localStorage.getItem('uh-linkmode') || ''; } catch { state.linkMode = ''; }
 const POLL_MS = 15000;
 const VIEWS = ['proxies', 'settings', 'visitors'];
 const VIEW_LABEL = { proxies: 'Proxies', settings: 'Settings', visitors: 'Visitors' };
@@ -73,12 +76,23 @@ function showBanner(msg) {
 
 /* -------------------------------------------------------------- Rendering */
 
+// Internet view: 'home' when the Home network links are in use, otherwise 'internet'.
+function linkMode(d) {
+  if (!d.remote || !d.remoteLinks || !d.remoteLinks.lan) return 'internet';
+  if (state.linkMode === 'home' || state.linkMode === 'internet') return state.linkMode;
+  return d.remoteLinks.home ? 'home' : 'internet';
+}
+
 function allItems() {
   const d = state.data;
-  return [
+  const items = [
     ...d.apps.map((a) => ({ ...a, kind: 'app' })),
     ...d.links.map((l) => ({ ...l, kind: 'link', state: 'link' })),
   ];
+  if (!d.remote) return items;
+  // Over the internet the server sends each tile's internet address, and (signed in) its home address.
+  if (linkMode(d) === 'home') return items.filter((i) => i.lanUrl).map((i) => ({ ...i, url: i.lanUrl }));
+  return items.filter((i) => i.internet !== false && i.url);
 }
 
 function render() {
@@ -109,6 +123,10 @@ function render() {
   $('#settings-toggle').hidden = d.remote || d.readOnly;
   $('#proxies-toggle').hidden = d.remote || d.readOnly || !(d.npm && d.npm.configured);
   for (const v of VIEWS) $(`#${v}-toggle`).setAttribute('aria-pressed', String(!!state[v]));
+  // Internet view, signed in: Internet / Home network links.
+  const lm = $('#link-mode');
+  lm.hidden = !(d.remote && d.remoteLinks && d.remoteLinks.lan);
+  for (const b of lm.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lm === linkMode(d)));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -192,6 +210,13 @@ function render() {
     return;
   }
 
+  if (d.remote && d.remoteLinks && d.remoteLinks.lan) {
+    const home = linkMode(d) === 'home';
+    const guessed = home && !state.linkMode && d.remoteLinks.home;
+    main.append(el('p', 'hint link-hint', home
+      ? `${guessed ? 'You seem to be on your home network, so these are your home-network links. ' : ''}Home-network links only work while you are at home; switch to Internet links at the top when you are not.`
+      : 'These are internet links. At home, Home network at the top opens apps by their home-network addresses instead, including ones that are not shared to the internet.'));
+  }
   const free = d.pageLayout === 'free';
   const host = free ? el('div', 'canvas') : main;
   let shown = 0;
@@ -208,7 +233,7 @@ function render() {
   if (free) { main.append(host); layoutFree(host); } else if (state.ro) { state.ro.disconnect(); state.ro = null; }
   if (!shown && !state.edit) {
     main.append(el('p', 'empty', q ? `No apps match “${state.query}”.`
-      : d.remote ? 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.' : 'No apps found yet.'));
+      : d.remote ? (linkMode(d) === 'home' ? 'No home-network addresses are known yet.' : 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.') : 'No apps found yet.'));
   }
   renderStats(d);
   if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmPointer(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
@@ -245,7 +270,8 @@ function render() {
 
   const running = d.apps.filter((a) => a.state === 'running').length;
   const when = d.scannedAt ? new Date(d.scannedAt).toLocaleTimeString() : '—';
-  $('#footer').textContent = d.remote ? `${d.apps.length + d.links.length} shared link${d.apps.length + d.links.length === 1 ? '' : 's'} · remote view`
+  const nShown = d.remote ? allItems().length : 0;
+  $('#footer').textContent = d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
     : `${running} of ${d.apps.length} containers running · last scan ${when}`;
 }
 
@@ -1261,6 +1287,13 @@ const toggleProxies = viewToggle('proxies');
 $('#visitors-toggle').addEventListener('click', () => toggleVisitors());
 $('#settings-toggle').addEventListener('click', () => toggleSettings());
 $('#proxies-toggle').addEventListener('click', () => toggleProxies());
+for (const b of document.querySelectorAll('#link-mode button')) {
+  b.addEventListener('click', () => {
+    state.linkMode = b.dataset.lm;
+    try { localStorage.setItem('uh-linkmode', state.linkMode); } catch { /* storage unavailable */ }
+    render();
+  });
+}
 $('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
 $('#page-layout').addEventListener('change', (e) => act(async () => {
   const v = e.target.value;

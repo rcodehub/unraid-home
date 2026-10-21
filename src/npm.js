@@ -107,6 +107,15 @@ module.exports = function createNpm(opts) {
     return map;
   }
 
+  // Does Nginx Proxy Manager have a host for this address, and does it send the traffic to this app?
+  // 'exists' (yes), 'differs' (it sends it somewhere else) or 'new' (no host). `have` comes from hosts().
+  function matchOf(it, have) {
+    const h = have.get(it.domain);
+    if (!h) return 'new';
+    const same = String(h.forward_host).toLowerCase() === String(it.host).toLowerCase() && Number(h.forward_port) === it.port;
+    return same ? 'exists' : 'differs';
+  }
+
   /*
    * items: [{ id, name, domain, scheme, host, port, hidden?, off?, auto? }]
    * status: new | exists | differs (domain taken, sends traffic elsewhere) | duplicate (two apps want one domain)
@@ -240,7 +249,7 @@ module.exports = function createNpm(opts) {
   }
 
   return {
-    configured, forwardHost, plan, create, remove, check,
+    configured, forwardHost, plan, create, remove, check, hosts: existing, matchOf,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

@@ -264,6 +264,62 @@ test('proxy hosts: hidden and unclaimed hosts are removable, remove all / add al
   assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex', auto: 'no' })).status, 400);
 });
 
+test('internet view: only apps with a proxy host, plus home-network links for someone signed in', async () => {
+  // A stand-in for Cloudflare's "what is my address" page: the server's public address is 203.0.113.50.
+  const ipSrv = require('node:http').createServer((q, r) => r.end('fl=1\nip=203.0.113.50\nts=1\n')).listen(18663);
+  const B = 'http://127.0.0.1:18664';
+  start('src/server.js', {
+    DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18664', CONFIG_DIR: path.join(tmp, 'inet'), PASSWORD: PW,
+    REMOTE_DOMAIN: 'net.example.org', HOST_IP: '192.168.5.105', PUBLIC_IP_URL: 'http://127.0.0.1:18663/',
+    NPM_URL: 'http://127.0.0.1:18605', NPM_USER: 'admin@example.com', NPM_PASSWORD: 'changeme',
+  });
+  await waitFor(`${B}/api/health`);
+  const lan = client(B);
+  // Only plex gets a proxy host under this domain; sonarr gets an address typed in by hand.
+  assert.equal((await lan('POST', '/api/npm/sync', { ids: ['plex'] })).status, 200);
+  assert.equal((await lan('PUT', '/api/apps/sonarr', { remoteUrl: 'https://tv.elsewhere.example/' })).status, 200);
+
+  const away = { 'X-Forwarded-For': '198.51.100.7' };
+  const home = { 'X-Forwarded-For': '203.0.113.50' };
+  const r = client(B);
+  assert.equal((await r('GET', '/api/home', undefined, away)).status, 401); // the internet still needs the login
+  assert.equal((await r('POST', '/api/login', { password: PW }, away)).status, 200);
+  await sleep(6000); // the public-address lookup runs a few seconds after start
+  const view = (await r('GET', '/api/home', undefined, away)).json;
+  const app = (id) => view.apps.find((a) => a.id === id);
+  assert.equal(view.remote, true);
+  assert.equal(app('plex').internet, true);
+  assert.equal(app('plex').url, 'https://plex.net.example.org');
+  assert.equal(app('sonarr').internet, true); // typed by hand: always shown
+  assert.equal(app('pihole').internet, false); // automatic address, no proxy host: not an internet tile
+  assert.equal(app('pihole').url, '');
+  assert.equal(app('pihole').lanUrl, 'http://192.168.1.53/admin'); // but a home-network link, signed in
+  assert.match(app('plex').lanUrl, /^http:\/\/192\.168\.5\.105:32400/); // [HOST] becomes HOST_IP
+  assert.equal(view.remoteLinks.lan, true);
+  assert.equal(view.remoteLinks.home, false); // 198.51.100.7 is not the server's public address
+  assert.equal(view.readOnly, true); // the internet view still cannot change anything
+  // Same login from the server's own public address: probably at home.
+  const fromHome = (await r('GET', '/api/home', undefined, home)).json;
+  assert.equal(fromHome.remoteLinks.home, true);
+  assert.equal(fromHome.readOnly, true); // a guess, never trust
+
+  // REMOTE_ONLY_PROXIED off: every app with an address is an internet tile again.
+  assert.equal((await lan('PUT', '/api/options', { options: { REMOTE_ONLY_PROXIED: false } })).status, 200);
+  assert.equal((await r('GET', '/api/home', undefined, away)).json.apps.find((a) => a.id === 'pihole').internet, true);
+  // REMOTE_LAN_LINKS off: no home-network addresses at all.
+  assert.equal((await lan('PUT', '/api/options', { options: { REMOTE_LAN_LINKS: false } })).status, 200);
+  const noLan = (await r('GET', '/api/home', undefined, away)).json;
+  assert.ok(noLan.apps.every((a) => !('lanUrl' in a)));
+  assert.equal(noLan.remoteLinks.lan, false);
+
+  // With the login off, nobody on the internet ever gets a home-network address.
+  const open = (await client(base('open'))('GET', '/api/home', undefined, away)).json;
+  assert.equal(open.remote, true);
+  assert.ok(open.apps.every((a) => !('lanUrl' in a)) && open.links.every((l) => !('lanUrl' in l)));
+  assert.equal(open.remoteLinks.lan, false);
+  ipSrv.close();
+});
+
 test('Cloudflare helper previews, adds, then reports in place', async () => {
   const c = client(base('open'));
   const plan = (await c('POST', '/api/cloudflare/plan', {})).json;
@@ -425,7 +481,8 @@ test('settings: seeded from the template, changed on the page, reset back again'
   await waitFor('http://127.0.0.1:18642/api/health');
   const c = client('http://127.0.0.1:18642');
 
-  // first start copied what the template set into options.json
+  // first start copied what the template set into options.json (written in the background, so wait for it)
+  for (let i = 0; i < 40 && !fs.existsSync(path.join(dir, 'options.json')); i++) await sleep(50);
   const seeded = JSON.parse(fs.readFileSync(path.join(dir, 'options.json'), 'utf8')).options;
   assert.equal(seeded.TITLE, 'From The Template');
   assert.equal(seeded.GEO_BLOCK, 'CN,RU');

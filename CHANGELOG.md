@@ -232,3 +232,17 @@ Added
 
 Changed
 - Removing a host (one at a time or with Remove all) now unticks that app's Auto-create instead of setting it to no proxy, so the timer can't put it back but Add all missing can. **No proxy** stays the stricter choice: nothing creates a host for that app, not even Add all. Apps set to no proxy by earlier versions stay that way.
+
+## 1.9.0 — 2026-10-20
+
+Added
+- **The remote view only shows apps that really answer.** With Nginx Proxy Manager set up, an address made up from the main domain only appears to internet visitors when NPM has a proxy host that reaches that app; an address typed in by hand (or set by a label) always appears. NPM's host list is read at most once a minute and straight after any change on the Proxies page, and the last list is kept if NPM can't be reached. `REMOTE_ONLY_PROXIED` (on by default) turns it off.
+- **Home-network links on the remote view.** Signed in with the password over the internet, a *Links: Internet / Home network* switch appears at the top; *Home network* lists your apps by their LAN addresses, including ones with no proxy host. It starts there by itself when your public address matches the server's (looked up from Cloudflare every 30 minutes), and remembers your choice per browser. The match is only a hint and grants nothing — no Edit, no Settings, the login is still needed — and nobody who isn't signed in ever receives a LAN address. `REMOTE_LAN_LINKS` (on by default) turns it off.
+
+Fixed
+- A test could read `options.json` before the first start had finished writing it.
+
+## 1.9.1 — 2026-10-20
+
+Fixed
+- The template's icon, and the Unraid tile's icon, pointed at the `master` branch of Unraid-CA-Apps while the template itself points at `main`. Both now use `main`.

@@ -26,7 +26,7 @@ It is one small Node.js process (no database, no npm dependencies) that stores e
 
 **Security**
 - Login with a salted scrypt password hash, lockout and throttling, optional authenticator-app sign-in with recovery codes, country allow/block lists, trusted LAN ranges, host allow-list, strict response headers, cross-site request protection.
-- A separate, much smaller **remote view** for visitors coming through the internet: only apps you gave a Remote URL, no LAN addresses, no editing.
+- A separate, much smaller **remote view** for visitors coming through the internet: only apps that are really reachable from there, no editing. Signed in with the password, it can also switch to your **home-network links** for when you used the internet address from home.
 
 **Automation (optional)**
 - **Remote URLs** generated from one main domain (`https://<container>.example.com`).
@@ -349,8 +349,12 @@ The page has a login and a set of hardening measures that apply whether or not y
 
 1. Point the tunnel at `http://unraid-home:8080` (or the server IP and your port). Leave `TRUST_PROXY` at its default so the real visitor address and country are read from Cloudflare's headers.
 2. **Put Cloudflare Access in front too** (Zero Trust → Access → Applications, allow only your email/SSO). The built-in login is a second layer, not a replacement.
-3. **Remote URLs** — Edit a tile and fill in **Remote URL** (e.g. `https://sonarr.example.com`). Over the internet the page shows **only tiles that have a Remote URL**, linking to that address; on your LAN everything works as before and uses the normal link. The remote view never receives your LAN addresses, container images, hidden tiles or settings. Containers can also set it with the label `homepage.remote-url`. Each remote hostname needs its own tunnel route, and should have its own Access policy.
+3. **Remote URLs** — Edit a tile and fill in **Remote URL** (e.g. `https://sonarr.example.com`). Over the internet the page shows **only tiles that have a Remote URL**, linking to that address; on your LAN everything works as before and uses the normal link. The remote view never receives container images, hidden tiles or settings, and only someone signed in with the password ever gets LAN addresses (see *Home-network links* below). Containers can also set it with the label `homepage.remote-url`. Each remote hostname needs its own tunnel route, and should have its own Access policy.
    **Automatic Remote URLs** — instead of filling each one in, set your main domain: the `REMOTE_DOMAIN` variable, or the **Remote domain** box at the bottom of Edit mode (the page's setting wins over the variable). Every container with a web UI then gets `https://<container-name>.<domain>` (e.g. `https://sonarr.example.com`) unless you give it its own Remote URL or a `homepage.remote-url` label. Type `-` in a tile's Remote URL box to keep that tile off the remote view. Containers with no web UI (databases and the like) and custom links are never auto-exposed. `REMOTE_URL_TEMPLATE` changes the pattern (default `https://{name}.{domain}`). You still need a tunnel route (and ideally an Access policy) for each hostname; a wildcard route such as `*.example.com` covers them all.
+
+   **Only apps that really answer** — with Nginx Proxy Manager set up, an automatic address only appears on the remote view when NPM has a proxy host that reaches that app, so internet visitors don't get tiles that lead nowhere (or a list of everything you run). An address you typed into a tile yourself, or set with a label, always shows, since it may be served by something other than NPM. The page reads NPM's host list at most once a minute, and again straight after any change on the Proxies page; if NPM can't be reached it keeps using the last list it saw. `REMOTE_ONLY_PROXIED=false` turns this off.
+
+   **Home-network links** — signed in with the password over the internet, a **Links: Internet / Home network** switch appears at the top. *Home network* lists your apps by their LAN addresses, including ones that aren't shared to the internet, for when you opened the internet address but are actually at home. The server can't see your LAN address through the tunnel, so it compares your public address with its own (looked up from Cloudflare every 30 minutes) and starts on *Home network* when they match; your own choice is remembered per browser. A match is only a hint — providers that share one address between many customers would match too — so it never counts as being on your home network: no Edit, no Settings, and the login is still required. LAN addresses come from `HOST_IP`, or the address you last opened the homepage by at home. Nobody who isn't signed in ever gets them, and `REMOTE_LAN_LINKS=false` turns the switch off.
 4. **Remote edits are off** (`REMOTE_READ_ONLY=true`, the default): editing, theme changes and password changes only work from your home network. The dark-mode button still works everywhere.
 5. **Geo filtering** — `GEO_ALLOW=US,CA` lets only those countries in; or `GEO_BLOCK=CN,RU` refuses those. Country comes from Cloudflare's `CF-IPCountry` header (the app has no IP database of its own), which is only trusted when it arrives from a private address, so it can't be forged from the internet. Traffic from your LAN is never geo-filtered. Unknown country is `XX`, Tor is `T1`; with an allow-list, unknown is refused. Cloudflare's own WAF country rules do the same job before traffic reaches your server, so use whichever you prefer (or both).
 
@@ -466,6 +470,8 @@ Almost every option is set on the **Settings page** (see above), which is where 
 | **Remote access** | | |
 | `REMOTE_DOMAIN` | *(blank)* | Main domain; apps get a Remote URL from it (also editable in Edit mode) |
 | `REMOTE_URL_TEMPLATE` | `https://{name}.{domain}` | Pattern for those automatic Remote URLs |
+| `REMOTE_ONLY_PROXIED` | `true` | With NPM set up, an automatic address only shows on the remote view when NPM has a host that reaches the app |
+| `REMOTE_LAN_LINKS` | `true` | Signed in over the internet: offer the Internet / Home network links switch |
 | `UPTIME_CHECKS` / `UPTIME_MINUTES` | `true` / `5` | Check Remote URLs and show status dots |
 | **Visitor history** | | |
 | `ANALYTICS` | `true` | Keep the visitor/security history in `/config/analytics` |
