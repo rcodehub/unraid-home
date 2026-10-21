@@ -246,3 +246,8 @@ Fixed
 
 Fixed
 - The template's icon, and the Unraid tile's icon, pointed at the `master` branch of Unraid-CA-Apps while the template itself points at `main`. Both now use `main`.
+
+## 1.9.2 — 2026-10-20
+
+Fixed
+- The Internet / Home network switch on the remote view seemed to do nothing: when every app has a proxy host, both settings show the same tiles, and only the address each one opens changes. Tiles on the remote view now show the address they open (for example `plex.example.com` or `192.168.5.105:32400`), and switching says which addresses the tiles now use.

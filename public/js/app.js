@@ -1093,7 +1093,9 @@ function tile(i) {
   a.append(iconEl(i));
   const text = el('div', 'text');
   text.append(el('span', 'name', i.name));
-  const subText = i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
+  // Over the internet each tile shows the address it opens, so it is plain whether it is an internet or a
+  // home-network link (and that the Links switch at the top changed something).
+  const subText = state.data.remote ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
   const sub = el('span', 'sub', subText);
   if (i.remoteStatus) {
     const r = i.remoteStatus;
@@ -1289,9 +1291,16 @@ $('#settings-toggle').addEventListener('click', () => toggleSettings());
 $('#proxies-toggle').addEventListener('click', () => toggleProxies());
 for (const b of document.querySelectorAll('#link-mode button')) {
   b.addEventListener('click', () => {
+    const was = linkMode(state.data);
     state.linkMode = b.dataset.lm;
     try { localStorage.setItem('uh-linkmode', state.linkMode); } catch { /* storage unavailable */ }
     render();
+    if (was !== state.linkMode) {
+      const n = allItems().length;
+      toast(state.linkMode === 'home'
+        ? `Tiles now open home-network addresses (${n} app${n === 1 ? '' : 's'}). These only work while you are at home.`
+        : `Tiles now open internet addresses (${n} app${n === 1 ? '' : 's'}).`);
+    }
   });
 }
 $('#add-link').addEventListener('click', () => openEditor({ kind: 'link', group: 'Links' }));
