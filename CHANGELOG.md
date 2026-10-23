@@ -251,3 +251,21 @@ Fixed
 
 Fixed
 - The Internet / Home network switch on the remote view seemed to do nothing: when every app has a proxy host, both settings show the same tiles, and only the address each one opens changes. Tiles on the remote view now show the address they open (for example `plex.example.com` or `192.168.5.105:32400`), and switching says which addresses the tiles now use.
+
+## 1.10.0 — 2026-10-22
+
+Added
+- **Browser bookmarks** in Edit mode: download every app as a bookmarks file (the standard format Chrome, Edge, Firefox and Safari all import), inside one folder called "Server" unless you rename it. Choose home-network addresses, internet addresses or both (in two sub-folders), a sub-folder per group, and whether apps hidden from the homepage are included. Internet addresses are only included for apps really reachable from the internet. The choices are remembered in your browser.
+- The home-network view now says which apps' internet addresses really work (the same check the remote view uses), for the bookmarks file.
+
+## 1.10.1 — 2026-10-22
+
+Changed
+- Browser bookmarks moved out of Edit mode: a **Bookmarks** link beside the clock opens the bookmark choices in a small window on the main page (just the bookmark icon on a phone). It works on the internet view too when you are signed in, with that view's home-network and internet addresses.
+
+## 1.10.2 — 2026-10-22
+
+Fixed
+- **Internet addresses could be left out even though they worked.** Hosts in Nginx Proxy Manager set up the usual Unraid way — forwarding to the container's name and internal port (`sonarr:8989`) rather than the server's address and published port — were treated as pointing somewhere else. So the bookmarks file had no internet links (its *Internet addresses* and *Both* choices were greyed out), the remote view hid those apps, and the Proxies page listed them under *Points elsewhere*. A host for an app's address now counts as working wherever it forwards, and one that forwards to the app's container name is shown *In place*.
+- **The bookmarks window never greys a choice out without saying why.** Each choice shows how many links it gives; when one gives none, the window says why (no main domain set yet, or which apps have no proxy host) and what to do.
+- Right after creating or removing a proxy host, the remote view and the bookmarks file could use NPM's old host list for up to a minute. They now wait briefly for the fresh one.

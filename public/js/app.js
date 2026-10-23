@@ -102,6 +102,7 @@ function render() {
   document.title = d.title;
   themeSync(d);
   clockSync(d.clock);
+  bmHeader(d);
   $('#title').textContent = d.title;
   $('#title').hidden = state.edit;
   const ti = $('#title-input');

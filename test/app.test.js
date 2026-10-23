@@ -279,6 +279,12 @@ test('internet view: only apps with a proxy host, plus home-network links for so
   assert.equal((await lan('POST', '/api/npm/sync', { ids: ['plex'] })).status, 200);
   assert.equal((await lan('PUT', '/api/apps/sonarr', { remoteUrl: 'https://tv.elsewhere.example/' })).status, 200);
 
+  // The home-network view says which internet addresses really work (the bookmarks file uses this).
+  const lanView = (await lan('GET', '/api/home')).json;
+  assert.equal(lanView.apps.find((a) => a.id === 'plex').internet, true);
+  assert.equal(lanView.apps.find((a) => a.id === 'sonarr').internet, true);
+  assert.equal(lanView.apps.find((a) => a.id === 'pihole').internet, false);
+
   const away = { 'X-Forwarded-For': '198.51.100.7' };
   const home = { 'X-Forwarded-For': '203.0.113.50' };
   const r = client(B);
@@ -317,6 +323,16 @@ test('internet view: only apps with a proxy host, plus home-network links for so
   assert.equal(open.remote, true);
   assert.ok(open.apps.every((a) => !('lanUrl' in a)) && open.links.every((l) => !('lanUrl' in l)));
   assert.equal(open.remoteLinks.lan, false);
+
+  // NPM set up the usual Unraid way, forwarding to the container's name and internal port, counts as that
+  // app's own host: in place on the Proxies page, and a working internet address.
+  assert.equal((await lan('PUT', '/api/options', { options: { REMOTE_ONLY_PROXIED: null, REMOTE_LAN_LINKS: null } })).status, 200);
+  const tok = (await (await fetch('http://127.0.0.1:18605/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'admin@example.com', secret: 'changeme' }) })).json()).token;
+  await fetch('http://127.0.0.1:18605/api/nginx/proxy-hosts', { method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ domain_names: ['pihole.net.example.org'], forward_scheme: 'http', forward_host: 'pihole', forward_port: 80 }) });
+  const plan = (await lan('POST', '/api/npm/plan', {})).json;
+  assert.equal(plan.rows.find((x) => x.id === 'pihole').status, 'exists');
+  assert.equal((await lan('GET', '/api/home')).json.apps.find((a) => a.id === 'pihole').internet, true);
+  assert.equal((await r('GET', '/api/home', undefined, away)).json.apps.find((a) => a.id === 'pihole').internet, true);
   ipSrv.close();
 });
 

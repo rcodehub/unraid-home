@@ -20,6 +20,10 @@
       <input id="title-input" type="text" maxlength="100" aria-label="Page title" hidden>
     </div>
     <div id="clock" class="clock" hidden></div>
+    <button id="bm-open" type="button" class="bm-link" title="Save your apps as browser bookmarks" aria-haspopup="dialog" hidden>
+      <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span>Bookmarks</span>
+    </button>
     <input id="search" type="search" placeholder="Search apps…   ( / )" autocomplete="off" spellcheck="false" aria-label="Search apps">
     <div class="actions">
       <select id="page-layout" class="btn" aria-label="How groups are arranged on the page" hidden>
@@ -98,6 +102,34 @@
     </form>
   </dialog>
 
+  <dialog id="bm-dialog" aria-labelledby="bm-title">
+    <form id="bm-form" method="dialog">
+      <h2 id="bm-title">Browser bookmarks</h2>
+      <p class="hint">Download your apps as a bookmarks file and import it into your browser, where they appear together in one folder.</p>
+      <div class="row">
+        <label>Folder name <input id="bm-folder" type="text" maxlength="60" placeholder="Server" autocomplete="off"></label>
+        <label>Links <select id="bm-which"></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="bm-groups"> A sub-folder for each group</label>
+      <label class="check" id="bm-hidden-row"><input type="checkbox" id="bm-hidden"> Include apps hidden from the homepage</label>
+      <div id="bm-notes"></div>
+      <details class="bm-how">
+        <summary>How to import it</summary>
+        <ul>
+          <li><strong>Chrome or Edge:</strong> Bookmarks, then Import bookmarks and settings, then Bookmarks HTML file. Chrome puts it inside an “Imported” folder.</li>
+          <li><strong>Firefox:</strong> Bookmarks, Manage bookmarks, Import and Backup, Import Bookmarks from HTML.</li>
+          <li><strong>Safari:</strong> File, Import From, Bookmarks HTML File.</li>
+        </ul>
+        <p class="hint">Importing again adds a second copy rather than updating the first, so delete the old folder first.</p>
+      </details>
+      <div class="dialog-actions">
+        <span class="spacer"></span>
+        <button type="button" id="bm-close" class="btn">Close</button>
+        <button type="submit" id="bm-go" class="btn primary">Download bookmarks</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="tfa-dialog">
     <div class="tfa-wrap">
       <h2 id="tfa-title">Two-factor</h2>
@@ -145,5 +177,6 @@
   <script src="js/settings-ui.js"></script>
   <script src="js/clock.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/bookmarks-ui.js"></script>
 </body>
 </html>

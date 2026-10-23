@@ -534,9 +534,10 @@ function applySettings(app) {
 }
 
 /*
- * Nginx Proxy Manager's host list for the internet view. Read at most once a minute (and again straight
- * after any change on the Proxies page). A page load never waits for it once there is a list: it gets the
- * last one while a fresh one loads. Only the very first time does it wait, for up to four seconds.
+ * Nginx Proxy Manager's host list for the internet view and the bookmarks file. Read at most once a minute,
+ * and again straight after any change on the Proxies page. A routine refresh never makes a page load wait:
+ * it gets the last list while a fresh one loads. Right after a change (or the very first time) it waits for
+ * the fresh list, for up to four seconds, so what you just created or removed shows straight away.
  */
 function npmHostsFresh(maxAgeMs = 60e3) {
   if (!npm.configured) return Promise.resolve(null);
@@ -546,13 +547,15 @@ function npmHostsFresh(maxAgeMs = 60e3) {
       .then((have) => { npmSeen.have = have; npmSeen.at = Date.now(); return have; })
       .catch((e) => {
         console.error(`npm: could not list proxy hosts for the internet view: ${e.message}`);
-        npmSeen.at = Date.now() - maxAgeMs + 15e3; // try again in 15 seconds
+        npmSeen.at = Date.now() - maxAgeMs + 15e3; // try again in 15 seconds (and serve the last list meanwhile)
         return npmSeen.have;
       })
       .finally(() => { npmSeen.running = null; });
   }
-  if (npmSeen.have) return Promise.resolve(npmSeen.have);
-  return Promise.race([npmSeen.running, new Promise((r) => { setTimeout(() => r(null), 4000).unref(); })]);
+  // Merely due a routine refresh: serve the last list now. Just changed on the Proxies page (at = 0) or never
+  // read: wait for the fresh one, but no more than four seconds.
+  if (npmSeen.have && npmSeen.at > 0) return Promise.resolve(npmSeen.have);
+  return Promise.race([npmSeen.running, new Promise((r) => { setTimeout(() => r(npmSeen.have), 4000).unref(); })]);
 }
 
 /*
@@ -635,10 +638,24 @@ async function buildPayload(ctx) {
   const groups = [...settings.groups, ...[...inUse].filter((g) => !settings.groups.includes(g)).sort((a, b) => a.localeCompare(b))];
 
   const remote = !!(ctx && ctx.remote);
+  /*
+   * Is an app's internet address one that really works? With Nginx Proxy Manager set up, an address made
+   * up from the main domain only counts if NPM has a proxy host for it (wherever that host forwards: on
+   * Unraid it is often the container's name and internal port, which this page cannot check). One typed in
+   * by hand (or set by a label) always counts. Used for the remote view's tiles and the bookmarks file.
+   */
+  let proxied = null;
+  if (npm.configured && CFG.remoteOnlyProxied) {
+    const have = await npmHostsFresh();
+    let byId = new Map();
+    try { byId = new Map((await npmItems()).map((i) => [i.id, i])); } catch { /* Docker scan failed: nothing proven */ }
+    proxied = (a) => { const it = byId.get(a.id); return !!(have && it && npm.matchOf(it, have) !== 'new'); };
+  }
+  const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
   let shownApps = list, shownLinks = links, shownGroups = groups, shownMissing = missing;
   if (!remote) {
-    shownApps = list.map((a) => ({ ...a, remoteStatus: uptime.get(a.id) }));
-    shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id) }));
+    shownApps = list.map((a) => ({ ...a, remoteStatus: uptime.get(a.id), internet: internetOk(a) }));
+    shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id), internet: !!l.remoteUrl }));
   }
   let remoteLinks = null;
   if (remote) {
@@ -649,14 +666,6 @@ async function buildPayload(ctx) {
      * typed yourself always counts. Someone signed in with the password can also get each app's LAN
      * address, for the Home network switch; nobody else ever sees a LAN address.
      */
-    let proxied = null;
-    if (npm.configured && CFG.remoteOnlyProxied) {
-      const have = await npmHostsFresh();
-      let byId = new Map();
-      try { byId = new Map((await npmItems()).map((i) => [i.id, i])); } catch { /* Docker scan failed: nothing proven */ }
-      proxied = (a) => { const it = byId.get(a.id); return !!(have && it && npm.matchOf(it, have) === 'exists'); };
-    }
-    const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
     const signedIn = !!(ctx && ctx.authed && !ctx.bypass);
     const lanHost = CFG.hostIp || lastLanHost;
     const lanOn = signedIn && CFG.remoteLanLinks && !!lanHost;

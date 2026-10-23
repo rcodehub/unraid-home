@@ -716,3 +716,30 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .link-mode button { padding: 7px 12px; white-space: nowrap; }
 .link-mode button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 .link-hint { margin: 4px 4px 10px; }
+
+/* Bookmarks: the link beside the clock, and its dialog */
+.bm-link {
+  display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0;
+  font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; padding: 4px 6px; border-radius: 8px; cursor: pointer;
+}
+.bm-link:hover, .bm-link:focus-visible { color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.bm-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bm-link[hidden] { display: none; }
+/* With the clock turned off the link takes its place behind the hairline. */
+.clock[hidden] + .bm-link { border-left: 1px solid var(--border); border-radius: 0; padding-left: 14px; }
+#bm-dialog select {
+  font: inherit; color: var(--text); padding: 8px 10px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--border);
+}
+#bm-dialog label.check { padding-top: 0; }
+#bm-dialog [hidden] { display: none; } /* dialog labels are display:flex, which would otherwise win over hidden */
+#bm-dialog .hint { margin: 0; }
+#bm-dialog #bm-notes { display: flex; flex-direction: column; gap: 6px; }
+#bm-dialog .bm-warn { margin: 0; font-size: 13px; color: var(--warn); }
+#bm-dialog .bm-how { font-size: 13px; color: var(--muted); }
+#bm-dialog .bm-how summary { cursor: pointer; color: var(--text); font-weight: 600; }
+#bm-dialog .bm-how ul { margin: 8px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+@media (max-width: 640px) {
+  .bm-link span { display: none; }
+  #bm-dialog .row { flex-direction: column; align-items: stretch; }
+}

@@ -112,8 +112,17 @@ module.exports = function createNpm(opts) {
   function matchOf(it, have) {
     const h = have.get(it.domain);
     if (!h) return 'new';
-    const same = String(h.forward_host).toLowerCase() === String(it.host).toLowerCase() && Number(h.forward_port) === it.port;
-    return same ? 'exists' : 'differs';
+    return reaches(h, it) ? 'exists' : 'differs';
+  }
+
+  // Does this host send its traffic to this app? Either to the address and published port the tile uses,
+  // or to the container by name, which is how NPM is usually set up on a shared Docker network on Unraid
+  // (sonarr:8989 rather than 192.168.5.105:18989). The internal port is not known here, so a host that
+  // forwards to the container's name counts whatever port it uses.
+  function reaches(h, it) {
+    const fh = String(h.forward_host || '').toLowerCase();
+    if (fh === String(it.host).toLowerCase() && Number(h.forward_port) === it.port) return true;
+    return !!it.id && fh === String(it.id).toLowerCase();
   }
 
   /*
@@ -135,7 +144,7 @@ module.exports = function createNpm(opts) {
       seen.add(it.domain);
       const h = have.get(it.domain);
       if (h) {
-        const same = String(h.forward_host).toLowerCase() === String(it.host).toLowerCase() && Number(h.forward_port) === it.port;
+        const same = reaches(h, it);
         row.status = same ? 'exists' : 'differs';
         row.hostId = h.id;
         // Deleting a host deletes every name it answers for, so say which others would go with it.
