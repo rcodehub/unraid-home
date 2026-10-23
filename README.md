@@ -84,7 +84,7 @@ Open `http://<server-ip>:8484`.
 |---|---|---|---|
 | `/var/run/docker.sock` | read-only | **yes** | Discover containers |
 | `/config` (e.g. `/mnt/user/appdata/unraid-home`) | read-write | **yes** | All settings, password hash, 2FA, themes, uploaded images, activity log, visitor history |
-| `/templates` (`/boot/config/plugins/dockerMan/templates-user`) | read-only | no | Hover summaries from each app's Unraid template Overview text |
+| `/templates` (`/boot/config/plugins/dockerMan/templates-user`) | read-only | no | Hover summaries from each app's Unraid template Overview text, and which apps have Tailscale turned on |
 | `/unraid-update-status.json` (`/var/lib/docker/unraid-update-status.json`) | read-only | no | "Update available" badges |
 | `/mnt/user`, `/mnt/cache` | read-only | no | Array and cache usage in the stats strip |
 
@@ -324,6 +324,16 @@ Limits and honesty notes:
 
 Set `NPM_URL` (the NPM **admin** address — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — e.g. `http://192.168.5.105:7818`), `NPM_USER`, `NPM_PASSWORD` (a dedicated NPM user with only *Proxy Hosts: Manage* and no two-factor), and optionally `NPM_FORWARD_HOST` (your Unraid IP). The **Proxies** button at the top opens a page that lists each app's host name and target and what NPM has for it, with filters for *Needs attention*, *Missing*, *In place*, *No proxy* and *Points elsewhere*; **Create** adds the ticked ones, **Remove** deletes one from NPM, and **No proxy** keeps an app from ever getting one. Hosts are created with Websockets and Block Common Exploits on, no certificate and no forced https. Automatic creation is off by default and can be turned on in Settings. It never edits a host, and only deletes one when you press Remove and confirm. Details in [Security → Nginx Proxy Manager sync](#nginx-proxy-manager-sync).
 
+### Tailscale and WireGuard
+
+Visitors who reach the page **straight over your VPN** — Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) or Unraid's own WireGuard tunnel (`10.253.0.0/24`) — are recognised by the address their connection comes from, and a small **via Tailscale** / **via WireGuard** note appears at the top.
+
+- **They count as your home network** (`VPN_AS_HOME`, on by default): no login unless the home-network login is on, and Edit and Settings work, because being on your VPN already proves who they are. Turn it off and they are treated like internet visitors: login required, internet view (with home-network links that work over the VPN).
+- **Links that work over the VPN.** Tiles use the address you opened the page by (`tower.tail1234.ts.net`, `100.x.y.z`, `10.253.0.1`…), never `HOST_IP`, whose LAN address your VPN may not route to.
+- **Each app's own Tailscale address.** Apps with *Use Tailscale* turned on in Unraid (Docker → Edit) get their Tailscale address, read from their template (`/templates` must be mapped): `https://<tailscale-hostname>.<tailnet>` with Tailscale Serve or Funnel, or `http://<hostname>.<tailnet>:<port>` without. On Tailscale, a **Links: Server / Tailscale** switch at the top picks which the tiles open, starting on *Tailscale*; apps without Tailscale keep the server's address. The page learns your tailnet's domain (`tail1234.ts.net`) the first time you open it by a `.ts.net` name, or set `TAILSCALE_DOMAIN` on the Settings page. A label `homepage.tailscale-url` sets an app's Tailscale address by hand. `TAILSCALE_LINKS=false` turns the switch off.
+- Only Tailscale's fields are read from a template (hostname, Serve mode, WebUI, port); its variables, paths and ports are never looked at.
+- **Not recognised:** anything that arrives through a proxy or tunnel, even one reached over the VPN (Nginx Proxy Manager, a Cloudflare tunnel, or Tailscale Serve in front of this page), because the visitor's address then comes from a header anyone can write. Those visits stay internet visits. If WireGuard visitors show up with the server's own address, the tunnel uses NAT and they simply count as your home network. If your WireGuard tunnel uses another range, add it to `VPN_NETS` (Settings → Tailscale and WireGuard).
+
 ### Country and host filtering
 
 `GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
@@ -435,7 +445,7 @@ Almost every option is set on the **Settings page** (see above), which is where 
 |---|---|---|
 | **General** | | |
 | `TITLE` | `Server Home` | Page heading (also editable in Edit mode) |
-| `HOST_IP` | *(blank)* | Address used in app links. Blank = the address you opened the page with (works for IP, hostname or Tailscale name) |
+| `HOST_IP` | *(blank)* | Address used in app links. Blank = the address you opened the page with (works for IP or hostname). Visitors on your VPN always use the address they opened the page with |
 | `SHOW_STOPPED` | `true` | Show stopped containers (dimmed) |
 | `ONLY_WITH_WEBUI` | `false` | Hide containers with no web UI instead of guessing a port |
 | `SHOW_UNRAID_LINK` | `true` | Tile for the Unraid dashboard |
@@ -473,6 +483,11 @@ Almost every option is set on the **Settings page** (see above), which is where 
 | `REMOTE_URL_TEMPLATE` | `https://{name}.{domain}` | Pattern for those automatic Remote URLs |
 | `REMOTE_ONLY_PROXIED` | `true` | With NPM set up, an automatic address only shows on the remote view (and in the bookmarks file) when NPM has a proxy host for it |
 | `REMOTE_LAN_LINKS` | `true` | Signed in over the internet: offer the Internet / Home network links switch |
+| **Tailscale and WireGuard** | | |
+| `VPN_AS_HOME` | `true` | Visitors coming straight over Tailscale or WireGuard count as your home network (no login unless `REQUIRE_LOGIN_LAN`, Edit works) |
+| `VPN_NETS` | `100.64.0.0/10,fd7a:115c:a1e0::/48,10.253.0.0/24` | Address ranges your VPN visitors come from. Tailscale's own ranges show as Tailscale, anything else as WireGuard |
+| `TAILSCALE_DOMAIN` | *(learnt)* | Your tailnet's MagicDNS domain, e.g. `tail1234.ts.net`. Learnt the first time you open the page by a `.ts.net` name |
+| `TAILSCALE_LINKS` | `true` | On Tailscale: a Links: Server / Tailscale switch, and apps with Tailscale turned on open at their Tailscale address |
 | `UPTIME_CHECKS` / `UPTIME_MINUTES` | `true` / `5` | Check Remote URLs and show status dots |
 | **Visitor history** | | |
 | `ANALYTICS` | `true` | Keep the visitor/security history in `/config/analytics` |

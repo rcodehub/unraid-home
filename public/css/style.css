@@ -715,7 +715,21 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .link-mode[hidden] { display: none; }
 .link-mode button { padding: 7px 12px; white-space: nowrap; }
 .link-mode button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+/* Not every choice is offered everywhere (Internet only over the internet, Tailscale only on Tailscale):
+   keep the rounded ends on whichever buttons are showing. */
+.link-mode button[hidden] { display: none; }
+.link-mode button[hidden]:first-child + button { border-radius: 8px 0 0 8px; border-left: 1px solid var(--border); }
+.link-mode button[hidden]:first-child + button[aria-pressed="true"] { border-left-color: var(--accent); }
+.link-mode button:has(+ button[hidden]:last-child) { border-radius: 0 8px 8px 0; }
+.link-mode button[hidden]:first-child + button:has(+ button[hidden]:last-child) { border-radius: 8px; }
 .link-hint { margin: 4px 4px 10px; }
+/* "via Tailscale" / "via WireGuard" */
+.vpn-chip {
+  flex: none; align-self: center; font-size: 12px; line-height: 1; white-space: nowrap; color: var(--accent);
+  padding: 5px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.vpn-chip[hidden] { display: none; }
 
 /* Bookmarks: the link beside the clock, and its dialog */
 .bm-link {

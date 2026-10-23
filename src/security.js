@@ -129,12 +129,44 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
     return fam ? nets.check(ip, fam) : false;
   };
 
+  /*
+   * Visitors on your VPN. Only the address the connection really comes from counts, never a proxy header:
+   * a header saying "I am 100.101.102.103" can be typed by anyone the proxy lets in, so a request that came
+   * through a proxy or tunnel is never a VPN visitor here, however it describes itself.
+   */
+  const tailscaleNets = new net.BlockList();
+  tailscaleNets.addSubnet('100.64.0.0', 10, 'ipv4');
+  tailscaleNets.addSubnet('fd7a:115c:a1e0::', 48, 'ipv6');
+  let vpnCache = { raw: null, nets: null };
+  const vpnNets = () => {
+    const raw = options ? options.str('VPN_NETS') : env('VPN_NETS', '100.64.0.0/10,fd7a:115c:a1e0::/48,10.253.0.0/24');
+    if (vpnCache.raw === raw) return vpnCache.nets;
+    const nets = new net.BlockList();
+    for (const entry of list(raw)) {
+      const [addr, bits] = entry.split('/');
+      const fam = net.isIPv4(addr) ? 'ipv4' : net.isIPv6(addr) ? 'ipv6' : null;
+      const max = fam === 'ipv4' ? 32 : 128;
+      if (!fam || (bits !== undefined && !(Number.isInteger(+bits) && +bits >= 0 && +bits <= max))) { warn(`ignoring bad VPN_NETS entry "${entry}"`); continue; } // eslint-disable-line no-continue
+      if (bits === undefined) nets.addAddress(addr, fam); else nets.addSubnet(addr, +bits, fam);
+    }
+    vpnCache = { raw, nets };
+    return nets;
+  };
+  const vpnHome = () => (options ? options.bool('VPN_AS_HOME') : bool('VPN_AS_HOME', true));
+  // 'tailscale', 'wireguard' or '' for an address. Only private addresses can be VPN addresses.
+  function vpnKind(ip) {
+    if (!inNets(privateNets, ip) || !inNets(vpnNets(), ip)) return '';
+    return inNets(tailscaleNets, ip) ? 'tailscale' : 'wireguard';
+  }
+
   // What we know about who is asking. Proxy headers are believed only when they come from a private address
   // (your tunnel / reverse proxy); a request straight from the internet can't claim to be anyone else.
   function client(req) {
     if (req._ci) return req._ci;
     const peer = normIp(req.socket.remoteAddress);
-    const peerPrivate = inNets(privateNets, peer);
+    const vpnPeer = vpnKind(peer);
+    // VPN_AS_HOME off: a VPN address is treated like an internet one, headers and all.
+    const peerPrivate = inNets(privateNets, peer) && !(vpnPeer && !vpnHome());
     const h = req.headers;
     const trusted = S.trustProxy && peerPrivate;
     let ip = peer, viaProxy = false, country = '', secure = !!req.socket.encrypted;
@@ -153,7 +185,8 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
       secure = secure || /^https$/i.test(String(h['x-forwarded-proto'] || '').split(',')[0].trim()) || /"scheme":"https"/.test(h['cf-visitor'] || '');
     }
     const remote = viaProxy || !peerPrivate;
-    return (req._ci = { peer, peerPrivate, ip, viaProxy, remote, country: country || 'XX', secure });
+    const vpn = viaProxy ? '' : vpnPeer;
+    return (req._ci = { peer, peerPrivate, ip, viaProxy, remote, vpn, country: country || 'XX', secure });
   }
 
   /* ---------------------------------------------------------- rate limits */

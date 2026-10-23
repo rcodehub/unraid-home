@@ -41,7 +41,7 @@ for (const [, o] of options.BY_KEY) {
   const read = o.type === 'bool' ? options.bool : o.type === 'number' ? options.num : options.str;
   Object.defineProperty(CFG, o.prop, { get: () => read(o.key), enumerable: true });
 }
-const { summarize } = require('./summaries');
+const { summarize, tailscaleOf } = require('./summaries');
 const events = require('./events')({ configDir: CFG.configDir });
 const analytics = require('./analytics')({
   configDir: CFG.configDir, enabled: CFG.analytics, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays, ipMode: CFG.analyticsIpMode,
@@ -156,6 +156,48 @@ function shortImage(image) {
 
 const truthy = (v) => /^(1|true|yes|on)$/i.test(v || '');
 
+/*
+ * A container's Tailscale address, from the Tailscale settings in its Unraid template, still with
+ * [magicdns] in it (your tailnet's domain is filled in when the page is built, see tailscaleUrl).
+ *   Serve or Funnel on: https://<hostname>.<tailnet>   (Tailscale Serve's own HTTPS address)
+ *   neither:            http://<hostname>.<tailnet>:<the container's own port>
+ * The template's Tailscale WebUI field wins when it is filled in, with Unraid's placeholders replaced.
+ * The label homepage.tailscale-url replaces all of it.
+ */
+function tailscaleTemplate(c, id, labels) {
+  if (labels['homepage.tailscale-url']) return String(labels['homepage.tailscale-url']).trim();
+  const ts = tailscaleOf({ id, templatesDir: CFG.templatesDir });
+  if (!ts) return '';
+  const host = /^[a-z0-9-]{1,63}$/.test(ts.host) ? ts.host : id.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+  if (!host) return '';
+  const inner = ((labels['net.unraid.docker.webui'] || '').match(/\[PORT:(\d{1,5})\]/i) || [])[1] || (/^\d{1,5}$/.test(ts.port) ? ts.port : '');
+  let u = ts.webui;
+  if (!u) {
+    if (ts.serve === 'serve' || ts.serve === 'funnel') u = 'https://[hostname][magicdns]';
+    else if (inner) u = `http://[hostname][magicdns]:${inner}`;
+    else return '';
+  }
+  return u.replace(/\[(noserve|IP)\]/gi, '[hostname][magicdns]').replace(/\[hostname\]/gi, host).replace(/\[PORT:(\d{1,5})\]/gi, '$1');
+}
+
+// Your tailnet's domain ("tail1234.ts.net"), from the Settings page, cleaned up; '' when not known.
+function tailnet() {
+  const d = String(CFG.tailscaleDomain || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^\.+|\.+$|\/.*$/g, '');
+  return /^[a-z0-9-]{1,63}(\.[a-z0-9-]{1,63})+$/.test(d) ? d : '';
+}
+function tailscaleUrl(template) {
+  const t = tailnet();
+  if (!template || !t) return '';
+  const v = template.replace(/\[magicdns\]/gi, `.${t}`);
+  try { const u = new URL(v); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch { return ''; }
+}
+// Opening this page by a .ts.net name tells us the tailnet's domain, when the Settings page has none yet.
+function learnTailnet(hostHeader) {
+  const m = String(hostHeader || '').toLowerCase().replace(/:\d+$/, '').match(/^[a-z0-9-]{1,63}\.([a-z0-9-]{1,63}\.ts\.net)$/);
+  if (!m || options.str('TAILSCALE_DOMAIN')) return;
+  try { options.set({ TAILSCALE_DOMAIN: m[1] }); console.log(`Tailscale: your tailnet is ${m[1]} (learnt from the address this page was opened by)`); } catch { /* ignore */ }
+}
+
 function toApp(c) {
   const L = c.Labels || {};
   const id = ((c.Names && c.Names[0]) || c.Id.slice(0, 12)).replace(/^\//, '');
@@ -176,6 +218,7 @@ function toApp(c) {
     url,
     urlSource,
     remoteUrl: L['homepage.remote-url'] || '',
+    tsTemplate: tailscaleTemplate(c, id, L),
     icon,
     group: L['homepage.group'] || 'Apps',
     description: L['homepage.description'] || '',
@@ -530,6 +573,8 @@ function applySettings(app) {
   out.remoteAuto = fromDomain && !e.custom.remoteUrl;
   out.hidden = typeof e.hidden === 'boolean' ? e.hidden : app.hidden;
   out.pinned = e.pinned === true;
+  out.tailscaleUrl = tailscaleUrl(app.tsTemplate);
+  delete out.tsTemplate;
   return out;
 }
 
@@ -638,6 +683,9 @@ async function buildPayload(ctx) {
   const groups = [...settings.groups, ...[...inUse].filter((g) => !settings.groups.includes(g)).sort((a, b) => a.localeCompare(b))];
 
   const remote = !!(ctx && ctx.remote);
+  // 'tailscale' / 'wireguard' when the visitor came straight over your VPN (see security.js).
+  const vpn = (ctx && ctx.ci && ctx.ci.vpn) || '';
+  const tsLinks = vpn === 'tailscale' && CFG.tailscaleLinks;
   /*
    * Is an app's internet address one that really works? With Nginx Proxy Manager set up, an address made
    * up from the main domain only counts if NPM has a proxy host for it (wherever that host forwards: on
@@ -667,7 +715,9 @@ async function buildPayload(ctx) {
      * address, for the Home network switch; nobody else ever sees a LAN address.
      */
     const signedIn = !!(ctx && ctx.authed && !ctx.bypass);
-    const lanHost = CFG.hostIp || lastLanHost;
+    // On your VPN the server's LAN address may not be reachable, but the address you opened this page by is.
+    const opened = String((ctx && ctx.openedHost) || '');
+    const lanHost = vpn && /^([a-z0-9-]{1,63}\.)*[a-z0-9-]{1,63}$|^\[[0-9a-f:.]+\]$/.test(opened) ? opened : CFG.hostIp || lastLanHost;
     const lanOn = signedIn && CFG.remoteLanLinks && !!lanHost;
     const lanOf = (u) => {
       if (!lanOn || !u) return '';
@@ -679,19 +729,22 @@ async function buildPayload(ctx) {
       id: x.id, name: x.name, url: internet ? x.remoteUrl : '', pinned: !!x.pinned, icon: x.icon, group: x.group,
       description: x.description || '', summary: x.summary || '', state: x.state, status: '',
       internet, ...(lanOn ? { lanUrl: lanOf(x.url) } : {}),
+      ...(tsLinks && x.tailscaleUrl ? { tailscaleUrl: x.tailscaleUrl } : {}),
     });
-    const keep = (x) => x.internet || !!x.lanUrl;
+    const keep = (x) => x.internet || !!x.lanUrl || !!x.tailscaleUrl;
     shownApps = list.filter((a) => !a.hidden).map((a) => slim(a, internetOk(a))).filter(keep);
     shownLinks = links.filter((l) => !l.builtin || lanOn).map((l) => slim(l, !!l.remoteUrl && !l.builtin)).filter(keep);
     if (lanOn && !myPublic.at) refreshPublicIp(); // first signed-in visit: look it up now, not in 30 minutes
-    remoteLinks = { lan: lanOn && [...shownApps, ...shownLinks].some((x) => x.lanUrl), home: lanOn && probablyHome(ctx && ctx.ip) };
+    remoteLinks = { lan: lanOn && [...shownApps, ...shownLinks].some((x) => x.lanUrl), home: lanOn && (!!vpn || probablyHome(ctx && ctx.ip)) };
     shownMissing = [];
     const used = new Set([...shownApps, ...shownLinks].map((x) => x.group));
     shownGroups = groups.filter((g) => used.has(g));
   }
 
   return {
-    title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
+    // Over the VPN, HOST_IP (a LAN address) may not be reachable: tiles use the address this page was opened by.
+    title: settings.title || CFG.title, hostIp: remote || vpn ? '' : CFG.hostIp, newTab: CFG.newTab,
+    vpn: vpn ? { kind: vpn, tailscaleLinks: tsLinks } : null,
     clock: { style: CFG.clock, face: CFG.clockFace, h24: CFG.clock24h, seconds: CFG.clockSeconds, date: CFG.clockDate },
     remoteDomain: remote ? '' : settings.remoteDomain, remoteDomainDefault: remote ? '' : cleanDomain(CFG.remoteDomain),
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
@@ -1042,7 +1095,9 @@ async function handleApi(req, res, rawPath, ctx) {
   if (rawPath === '/api/health') return send(res, 200, { ok: true });
   if (await sec.handleAuthApi(req, res, rawPath, ctx, { send, readJson, HttpError })) return undefined;
   if (rawPath === '/api/home' && m === 'GET') {
-    if (!ctx.remote) rememberLanHost(req.headers.host);
+    if (!ctx.remote && !ctx.ci.vpn) rememberLanHost(req.headers.host);
+    if (!ctx.remote || ctx.ci.vpn) learnTailnet(req.headers.host);
+    ctx.openedHost = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
     return send(res, 200, await buildPayload(ctx));
   }
 
