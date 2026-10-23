@@ -38,7 +38,7 @@ const GROUPS = [
     help: 'What the homepage is called and how its links behave.',
     options: [
       { key: 'TITLE', prop: 'title', label: 'Page title', type: T.TEXT, def: 'Server Home', help: 'The heading at the top of the page. You can also change it by clicking the title in Edit mode.' },
-      { key: 'HOST_IP', prop: 'hostIp', label: 'Server address for app links', type: T.TEXT, def: '', placeholder: 'leave blank in most cases', help: 'The address app tiles link to, for example 192.168.5.105. Leave it blank and each tile uses whatever address you opened this page with, which is usually what you want — it works by hostname and by IP. Visitors on Tailscale or WireGuard always use the address they opened this page with, whatever this says.' },
+      { key: 'HOST_IP', prop: 'hostIp', label: 'Server address for app links', type: T.TEXT, def: '', placeholder: 'leave blank in most cases', help: 'The address app tiles link to, for example 192.168.5.105. Leave it blank and each tile uses whatever address you opened this page with, which is usually what you want — it keeps working over Tailscale, by hostname and by IP.' },
       { key: 'OPEN_IN_NEW_TAB', prop: 'newTab', label: 'Open apps in a new tab', type: T.BOOL, def: true, help: 'Off means apps replace this page in the same tab.' },
       { key: 'SHOW_UNRAID_LINK', prop: 'unraidLink', label: 'Show a tile for the Unraid dashboard', type: T.BOOL, def: true },
       { key: 'CLOCK', prop: 'clock', label: 'Clock beside the title', type: T.SELECT, def: 'digital', choices: [['off', 'Off'], ['digital', 'Digital'], ['analog', 'Analog'], ['both', 'Analog and digital']], help: 'A small clock in the header. It shows the time where the person looking at the page is, from their own device. On a phone only the time is shown.' },
@@ -84,17 +84,6 @@ const GROUPS = [
       { key: 'LOGIN_LOCKOUT_MINUTES', label: 'A lockout lasts', type: T.NUMBER, def: 15, min: 1, max: 10080, unit: 'minutes', advanced: true, help: 'Each repeat doubles it, up to a day.' },
       { key: 'LOCKOUT_ALLOWS_PASSWORD', label: 'The right password still works during a lockout', type: T.BOOL, def: true, advanced: true, help: 'On means you can still get in with the correct password while an address is locked out, but only one try every 10 seconds, so guessing is no faster. Off is a hard lockout that refuses even the right password until it ends.' },
       { key: 'RATE_LIMIT_PER_MIN', label: 'Requests allowed per address per minute', type: T.NUMBER, def: 600, min: 10, max: 100000, advanced: true },
-    ],
-  },
-  {
-    id: 'vpn',
-    title: 'Tailscale and WireGuard',
-    help: 'Visitors who reach this page over your VPN, and the Tailscale addresses of apps that have Tailscale turned on in their Unraid template.',
-    options: [
-      { key: 'VPN_AS_HOME', label: 'VPN connections count as my home network', type: T.BOOL, def: true, help: 'On (the default) means someone who opens this page over Tailscale or WireGuard, straight to the server rather than through a proxy or tunnel, gets the home view: no login unless the home-network login is on, and Edit and Settings work. Being on your VPN already proves who they are. Off treats them like internet visitors: login required, internet view. Either way, their tiles open apps by the address they used to reach this page, so the links work over the VPN.' },
-      { key: 'VPN_NETS', label: 'VPN address ranges', type: T.TEXT, def: '100.64.0.0/10,fd7a:115c:a1e0::/48,10.253.0.0/24', advanced: true, help: 'Comma-separated ranges that visitors on your VPN come from. The defaults are Tailscale\'s ranges and the tunnel Unraid\'s own WireGuard uses first (wg0, 10.253.0.0/24). Add your WireGuard tunnel if it uses another range (Settings > VPN Manager shows it). Anything outside Tailscale\'s ranges is shown as WireGuard. Only private ranges count. If WireGuard visitors show up with the server\'s own address instead, the tunnel is using NAT and they simply count as your home network.' },
-      { key: 'TAILSCALE_DOMAIN', prop: 'tailscaleDomain', label: 'Your tailnet\'s domain', type: T.TEXT, def: '', placeholder: 'tail1234.ts.net', help: 'The MagicDNS name of your tailnet (Tailscale admin console > DNS). Apps with Tailscale turned on in their Unraid template then get their Tailscale address, such as https://convertx.tail1234.ts.net. Leave it blank and it is filled in by itself the first time you open this page by a .ts.net name.' },
-      { key: 'TAILSCALE_LINKS', prop: 'tailscaleLinks', label: 'Tailscale visitors: open apps by their Tailscale names', type: T.BOOL, def: true, help: 'When you are on Tailscale, a Links: Tailscale / Server switch appears at the top and starts on Tailscale: apps with Tailscale turned on open at their own Tailscale address (with HTTPS when they use Tailscale Serve), the rest at the server\'s address. Off always uses the server\'s address.' },
     ],
   },
   {

@@ -4,7 +4,6 @@
  * Where each one comes from, first match wins:
  *   1. the container label  homepage.summary
  *   2. the Overview text of its Unraid template (if the templates folder is mounted at /templates)
- *      (the same templates also say which containers have Tailscale turned on; see tailscaleOf)
  *   3. the image's own description label (org.opencontainers.image.description and friends)
  *   4. a built-in list of popular self-hosted apps
  * You can always replace the text for a tile in Edit mode.
@@ -73,20 +72,12 @@ function readTemplates(dir) {
         if (fs.statSync(file).size > 300 * 1024) continue;
         const x = fs.readFileSync(file, 'utf8');
         const tag = (t) => { const m = x.match(new RegExp(`<${t}>([\\s\\S]*?)</${t}>`)); return m ? m[1] : ''; };
-        // Only these tags are ever read: name, repository, overview, category and the Tailscale settings.
-        // The rest of a template (ports, paths, variables) can hold secrets, so it is never looked at.
+        // Only these four tags are ever read. The rest of a template (ports, paths, variables) can hold secrets.
         const name = decode(tag('Name')).trim().toLowerCase();
         const repo = decode(tag('Repository')).trim().toLowerCase().replace(/:[^:/]*$/, '');
         const overview = clean(tag('Overview'));
         const categories = decode(tag('Category')).split(/\s+/).map((c) => c.split(':')[0].replace(/([a-z])([A-Z])/g, '$1 $2')).filter(Boolean);
-        // Tailscale turned on for this container in Unraid (Docker > Edit > Use Tailscale).
-        const ts = /^\s*true\s*$/i.test(tag('TailscaleEnabled')) ? {
-          host: decode(tag('TailscaleHostname')).trim().toLowerCase(),
-          serve: decode(tag('TailscaleServe')).trim().toLowerCase(),
-          webui: decode(tag('TailscaleWebUI')).trim().slice(0, 300),
-          port: decode(tag('TailscaleServePort')).trim(),
-        } : null;
-        if (name || repo) list.push({ name, repo, overview, categories: [...new Set(categories)].slice(0, 3), ts });
+        if (name || repo) list.push({ name, repo, overview, categories: [...new Set(categories)].slice(0, 3) });
       } catch { /* skip unreadable template */ }
     }
   } catch { /* folder not mounted */ }
@@ -222,13 +213,4 @@ function summarize({ labels = {}, id = '', image = '', shortImage = '', template
   return { summary: '', source: '', categories };
 }
 
-/*
- * The Tailscale settings from a container's own Unraid template, or null. Matched by container name only:
- * a Tailscale name belongs to one container, and two containers can share an image.
- */
-function tailscaleOf({ id = '', templatesDir = '' }) {
-  const tpl = readTemplates(templatesDir).find((t) => t.name && t.name === String(id).toLowerCase());
-  return tpl ? tpl.ts : null;
-}
-
-module.exports = { summarize, clean, tailscaleOf };
+module.exports = { summarize, clean };

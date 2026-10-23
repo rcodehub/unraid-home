@@ -3,12 +3,9 @@
 const $ = (s, root = document) => root.querySelector(s);
 const state = { data: null, edit: false, visitors: false, settings: false, proxies: false, query: '', editing: null, page: '' };
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
-// Which links the tiles open (the Links switch): on the internet view when signed in, and on Tailscale.
-// Remembered per browser once chosen, separately for the internet view and the home view; until then the
-// server's guess (are you at home? are you on Tailscale?) decides.
-const LM_KEY = { remote: 'uh-linkmode', home: 'uh-linkmode-lan' };
-state.linkMode = { remote: '', home: '' };
-try { state.linkMode = { remote: localStorage.getItem(LM_KEY.remote) || '', home: localStorage.getItem(LM_KEY.home) || '' }; } catch { /* storage unavailable */ }
+// Internet view, signed in: which links the tiles open. Remembered per browser once chosen; until then the
+// server's guess (are you at home?) decides.
+try { state.linkMode = localStorage.getItem('uh-linkmode') || ''; } catch { state.linkMode = ''; }
 const POLL_MS = 15000;
 const VIEWS = ['proxies', 'settings', 'visitors'];
 const VIEW_LABEL = { proxies: 'Proxies', settings: 'Settings', visitors: 'Visitors' };
@@ -79,28 +76,11 @@ function showBanner(msg) {
 
 /* -------------------------------------------------------------- Rendering */
 
-/*
- * The link sets the Links switch offers, or [] when there is no choice to make:
- *   internet   each app's internet address (internet view)
- *   home       its home-network address: the server's address and the app's port ("Server" on the home view)
- *   tailscale  its own Tailscale address, for apps with Tailscale turned on (only while you are on Tailscale)
- */
-function linkModes(d) {
-  const ts = !!(d.vpn && d.vpn.tailscaleLinks) && [...d.apps, ...d.links].some((i) => i.tailscaleUrl);
-  if (d.remote) {
-    const m = d.remoteLinks && d.remoteLinks.lan ? ['internet', 'home'] : ['internet'];
-    if (ts) m.push('tailscale');
-    return m.length > 1 ? m : [];
-  }
-  return ts && !state.edit ? ['home', 'tailscale'] : [];
-}
+// Internet view: 'home' when the Home network links are in use, otherwise 'internet'.
 function linkMode(d) {
-  const m = linkModes(d);
-  if (!m.length) return d.remote ? 'internet' : 'home';
-  const chosen = state.linkMode[d.remote ? 'remote' : 'home'];
-  if (m.includes(chosen)) return chosen;
-  if (m.includes('tailscale')) return 'tailscale';
-  return d.remoteLinks && d.remoteLinks.home ? 'home' : 'internet';
+  if (!d.remote || !d.remoteLinks || !d.remoteLinks.lan) return 'internet';
+  if (state.linkMode === 'home' || state.linkMode === 'internet') return state.linkMode;
+  return d.remoteLinks.home ? 'home' : 'internet';
 }
 
 function allItems() {
@@ -109,16 +89,9 @@ function allItems() {
     ...d.apps.map((a) => ({ ...a, kind: 'app' })),
     ...d.links.map((l) => ({ ...l, kind: 'link', state: 'link' })),
   ];
-  const mode = linkMode(d);
-  // Home view: tiles keep their own addresses (always in Edit mode, so an edit never saves a swapped one).
-  // On Tailscale, apps that have a Tailscale address open that instead.
-  if (!d.remote) return mode === 'tailscale' ? items.map((i) => (i.tailscaleUrl ? { ...i, url: i.tailscaleUrl } : i)) : items;
+  if (!d.remote) return items;
   // Over the internet the server sends each tile's internet address, and (signed in) its home address.
-  if (mode === 'home') return items.filter((i) => i.lanUrl).map((i) => ({ ...i, url: i.lanUrl }));
-  if (mode === 'tailscale') {
-    return items.map((i) => (i.tailscaleUrl ? { ...i, url: i.tailscaleUrl } : i.lanUrl ? { ...i, url: i.lanUrl } : i.internet !== false ? i : null))
-      .filter((i) => i && i.url);
-  }
+  if (linkMode(d) === 'home') return items.filter((i) => i.lanUrl).map((i) => ({ ...i, url: i.lanUrl }));
   return items.filter((i) => i.internet !== false && i.url);
 }
 
@@ -151,27 +124,10 @@ function render() {
   $('#settings-toggle').hidden = d.remote || d.readOnly;
   $('#proxies-toggle').hidden = d.remote || d.readOnly || !(d.npm && d.npm.configured);
   for (const v of VIEWS) $(`#${v}-toggle`).setAttribute('aria-pressed', String(!!state[v]));
-  // The Links switch: Internet / Home network (internet view, signed in), plus Tailscale while on Tailscale.
+  // Internet view, signed in: Internet / Home network links.
   const lm = $('#link-mode');
-  const modes = linkModes(d);
-  lm.hidden = !modes.length;
-  for (const b of lm.querySelectorAll('button')) {
-    b.hidden = !modes.includes(b.dataset.lm);
-    b.setAttribute('aria-pressed', String(b.dataset.lm === linkMode(d)));
-    if (b.dataset.lm === 'home') {
-      b.textContent = d.remote ? 'Home network' : 'Server';
-      b.title = d.remote ? 'Open apps by their home-network addresses (only works while you are at home or on your VPN)' : 'Open apps by the server\'s address and each app\'s port';
-    }
-  }
-  // On your VPN: say so, since that is why the tiles use the address you opened this page by. When the
-  // Links switch is showing a Tailscale button, that already says it, and the header has no room to spare.
-  const chip = $('#vpn-chip');
-  chip.hidden = !d.vpn || modes.includes('tailscale');
-  if (d.vpn) {
-    const name = d.vpn.kind === 'tailscale' ? 'Tailscale' : 'WireGuard';
-    chip.textContent = `via ${name}`;
-    chip.title = `You are connected over ${name}. Tiles open apps by the address you opened this page with${d.remote ? '' : ', and you count as being on your home network'}.`;
-  }
+  lm.hidden = !(d.remote && d.remoteLinks && d.remoteLinks.lan);
+  for (const b of lm.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lm === linkMode(d)));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -255,14 +211,12 @@ function render() {
     return;
   }
 
-  if (d.remote && linkModes(d).length) {
-    const mode = linkMode(d);
-    const guessed = mode === 'home' && !state.linkMode.remote && d.remoteLinks && d.remoteLinks.home;
-    main.append(el('p', 'hint link-hint', mode === 'tailscale'
-      ? 'Tailscale links: apps with Tailscale turned on open at their own Tailscale address, the rest at their home-network address. They only work while this device is on Tailscale.'
-      : mode === 'home'
-        ? `${guessed ? (d.vpn ? 'You are on your VPN, so these are your home-network links. ' : 'You seem to be on your home network, so these are your home-network links. ') : ''}Home-network links only work while you are at home or on your VPN; switch to Internet links at the top when you are not.`
-        : 'These are internet links. At home, Home network at the top opens apps by their home-network addresses instead, including ones that are not shared to the internet.'));
+  if (d.remote && d.remoteLinks && d.remoteLinks.lan) {
+    const home = linkMode(d) === 'home';
+    const guessed = home && !state.linkMode && d.remoteLinks.home;
+    main.append(el('p', 'hint link-hint', home
+      ? `${guessed ? 'You seem to be on your home network, so these are your home-network links. ' : ''}Home-network links only work while you are at home; switch to Internet links at the top when you are not.`
+      : 'These are internet links. At home, Home network at the top opens apps by their home-network addresses instead, including ones that are not shared to the internet.'));
   }
   const free = d.pageLayout === 'free';
   const host = free ? el('div', 'canvas') : main;
@@ -318,7 +272,7 @@ function render() {
   const running = d.apps.filter((a) => a.state === 'running').length;
   const when = d.scannedAt ? new Date(d.scannedAt).toLocaleTimeString() : '—';
   const nShown = d.remote ? allItems().length : 0;
-  $('#footer').textContent = d.remote ? `${nShown} ${{ home: 'home-network', tailscale: 'Tailscale' }[linkMode(d)] || 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
+  $('#footer').textContent = d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
     : `${running} of ${d.apps.length} containers running · last scan ${when}`;
 }
 
@@ -1142,7 +1096,7 @@ function tile(i) {
   text.append(el('span', 'name', i.name));
   // Over the internet each tile shows the address it opens, so it is plain whether it is an internet or a
   // home-network link (and that the Links switch at the top changed something).
-  const subText = state.data.remote || linkMode(state.data) === 'tailscale' ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
+  const subText = state.data.remote ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
   const sub = el('span', 'sub', subText);
   if (i.remoteStatus) {
     const r = i.remoteStatus;
@@ -1338,22 +1292,15 @@ $('#settings-toggle').addEventListener('click', () => toggleSettings());
 $('#proxies-toggle').addEventListener('click', () => toggleProxies());
 for (const b of document.querySelectorAll('#link-mode button')) {
   b.addEventListener('click', () => {
-    const d = state.data;
-    const was = linkMode(d);
-    const where = d.remote ? 'remote' : 'home';
-    const now = b.dataset.lm;
-    state.linkMode[where] = now;
-    try { localStorage.setItem(LM_KEY[where], now); } catch { /* storage unavailable */ }
+    const was = linkMode(state.data);
+    state.linkMode = b.dataset.lm;
+    try { localStorage.setItem('uh-linkmode', state.linkMode); } catch { /* storage unavailable */ }
     render();
-    if (was !== now) {
+    if (was !== state.linkMode) {
       const n = allItems().length;
-      const nTs = allItems().filter((i) => i.tailscaleUrl && i.url === i.tailscaleUrl).length;
-      const apps = (k) => `${k} app${k === 1 ? '' : 's'}`;
-      toast(now === 'tailscale'
-        ? `Tiles now open Tailscale addresses where an app has one (${apps(nTs)}); the rest open ${d.remote ? 'home-network' : 'server'} addresses. These only work while you are on Tailscale.`
-        : now === 'home'
-          ? (d.remote ? `Tiles now open home-network addresses (${apps(n)}). These only work while you are at home or on your VPN.` : 'Tiles now open the server\'s address and each app\'s port.')
-          : `Tiles now open internet addresses (${apps(n)}).`);
+      toast(state.linkMode === 'home'
+        ? `Tiles now open home-network addresses (${n} app${n === 1 ? '' : 's'}). These only work while you are at home.`
+        : `Tiles now open internet addresses (${n} app${n === 1 ? '' : 's'}).`);
     }
   });
 }
