@@ -34,6 +34,7 @@ const CATALOG = [
   { id: 'container_action', label: 'A container is started, stopped or restarted from this page', def: false, prio: 3 },
   { id: 'npm_created', label: 'Proxy hosts are created in Nginx Proxy Manager', def: false, prio: 2 },
   { id: 'npm_removed', label: 'Proxy hosts are removed from Nginx Proxy Manager', def: false, prio: 3 },
+  { id: 'npm_renamed', label: 'An app gets a new internet address (renamed on the Proxies page)', def: false, prio: 2 },
   { id: 'cloudflare_changed', label: 'Cloudflare settings are changed by this app', def: false, prio: 3 },
 ];
 const BY_ID = new Map(CATALOG.map((c) => [c.id, c]));

@@ -4,8 +4,9 @@
  *
  * Talks to NPM's own REST API (the one its web UI uses), so the hosts it creates show up in NPM exactly
  * like ones you made by hand. It LISTS hosts, CREATES missing ones, and DELETES one only when you press
- * Remove for it on the page (and confirm). It never edits a host and never creates over a domain that
- * already exists. The server only asks it to delete a host that answers for one of your apps' addresses —
+ * Remove for it on the page (and confirm). The only edit it ever makes is RENAME, when you give an app a new
+ * name on the page and ask for its host to follow: that changes the one address and nothing else about the
+ * host. It never creates over a domain that already exists. The server only asks it to delete a host that answers for one of your apps' addresses —
  * whether it forwards to that app or somewhere else — or one under your main domain that no container uses.
  *
  * The NPM address and login come from environment variables only (never from the page or settings.json).
@@ -139,6 +140,7 @@ module.exports = function createNpm(opts) {
       const row = {
         id: it.id, name: it.name, domain: it.domain, target: `${it.scheme}://${it.host}:${it.port}`, status: 'new', detail: '',
         hidden: !!it.hidden, off: !!it.off, noAuto: !!it.noAuto, auto: !!it.auto,
+        ...(it.defaultName !== undefined ? { proxyName: it.proxyName || '', defaultName: it.defaultName } : {}),
       };
       if (seen.has(it.domain)) { row.status = 'duplicate'; row.detail = 'Another container already wants this address'; return row; }
       seen.add(it.domain);
@@ -147,6 +149,7 @@ module.exports = function createNpm(opts) {
         const same = reaches(h, it);
         row.status = same ? 'exists' : 'differs';
         row.hostId = h.id;
+        if (Number(h.certificate_id) > 0) row.certificate = true;
         // Deleting a host deletes every name it answers for, so say which others would go with it.
         const others = (h.domain_names || []).map((x) => String(x).toLowerCase()).filter((x) => x !== it.domain);
         if (others.length) row.alsoServes = others;
@@ -199,6 +202,30 @@ module.exports = function createNpm(opts) {
   }
 
   let busy = false;
+
+  /*
+   * Renames one address of a proxy host: `from` becomes `to` in its list of names. Every other setting of
+   * the host (where it forwards, SSL, access list, custom config) is left exactly as it is. Returns
+   * { certificate } — true when the host has an SSL certificate, which was issued for the old name.
+   */
+  async function rename(hostId, from, to) {
+    if (busy) throw new Error('A sync is already running');
+    busy = true;
+    try {
+      const list = await call('GET', '/api/nginx/proxy-hosts');
+      if (list.status !== 200 || !Array.isArray(list.json)) throw apiError(list, 'Could not list proxy hosts');
+      const h = list.json.find((x) => x.id === hostId);
+      if (!h) throw new Error(`Proxy host ${hostId} is no longer in Nginx Proxy Manager`);
+      const names = (h.domain_names || []).map((d) => String(d).toLowerCase());
+      if (!names.includes(from)) throw new Error(`That proxy host no longer answers for ${from}`);
+      const domain_names = [...new Set(names.map((d) => (d === from ? to : d)))];
+      const r = await call('PUT', `/api/nginx/proxy-hosts/${encodeURIComponent(hostId)}`, { domain_names });
+      if (r.status < 200 || r.status >= 300) throw apiError(r, 'Nginx Proxy Manager refused to rename it');
+      return { certificate: Number(h.certificate_id) > 0 };
+    } finally {
+      busy = false;
+    }
+  }
 
   // Creates the missing hosts (all of them, or only the ids given). Returns per-host results.
   async function create(items, only) {
@@ -258,7 +285,7 @@ module.exports = function createNpm(opts) {
   }
 
   return {
-    configured, forwardHost, plan, create, remove, check, hosts: existing, matchOf,
+    configured, forwardHost, plan, create, remove, rename, check, hosts: existing, matchOf,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

@@ -396,7 +396,7 @@ function remoteBox(d) {
  * Nginx Proxy Manager: every app that could have a proxy host and what NPM has for it. Create what is
  * missing, remove what should not be reachable, and mark apps "no proxy" so they are never created.
  */
-const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '', checkedAt: null };
+const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '', checkedAt: null, renaming: null };
 
 // One line saying what the last check found, for the toast and under the buttons.
 function npmSummary(rows) {
@@ -441,6 +441,106 @@ async function npmCall(kind, body, quiet) {
   }
 }
 
+/*
+ * Renaming an app's address on the Proxies page: nginxproxymanager.example.com -> npm.example.com.
+ * npmState.renaming = { id, value, host, error } while the box is open. Typing only updates the preview, so
+ * the box never loses focus; the page is redrawn when the box opens, closes or saves.
+ */
+function npmAffix(r) {
+  const cur = r.proxyName || r.defaultName;
+  const at = r.domain.indexOf(cur);
+  return at < 0 ? { pre: '', post: '' } : { pre: r.domain.slice(0, at), post: r.domain.slice(at + cur.length) };
+}
+function npmRenameOpen(r) {
+  npmState.renaming = { id: r.id, value: r.proxyName || r.defaultName, host: r.status === 'exists', error: '' };
+  npmState.confirm = null;
+  render();
+  const i = $('#px-rename-input');
+  if (i) { i.focus(); i.select(); }
+}
+function npmRenameClose() { npmState.renaming = null; render(); }
+async function npmRenameSave(r, value) {
+  const rn = npmState.renaming;
+  const name = String(value).trim().toLowerCase();
+  npmState.busy = true; rn.error = ''; render();
+  try {
+    const out = await api('POST', 'api/npm/rename', { id: r.id, name, host: r.status === 'exists' && rn.host });
+    npmState.renaming = null;
+    if (out.rows) {
+      npmState.plan = { rows: out.rows, counts: out.counts, forwardHost: out.forwardHost || (npmState.plan && npmState.plan.forwardHost) };
+      npmState.checkedAt = new Date();
+      npmState.results = null;
+    }
+    if (out.from === out.to) toast('Name unchanged');
+    else if (out.renamedHost) toast(`${out.to} now reaches ${r.name}; ${out.from} no longer does${out.certificate ? '. Its SSL certificate is still for the old name: request a new one in Nginx Proxy Manager' : ''}`);
+    else toast(`${r.name} is now ${out.to}${r.status === 'exists' ? `. The host for ${out.from} is still in Nginx Proxy Manager` : ''}`);
+    load(true); // tiles, bookmarks and the remote view use the new address
+  } catch (e) {
+    if (npmState.renaming) npmState.renaming.error = e.message; else toast(e.message);
+  } finally {
+    npmState.busy = false; render();
+  }
+}
+function npmRenameBox(r, n) {
+  const rn = npmState.renaming;
+  const { pre, post } = npmAffix(r);
+  const box = el('div', 'px-rename');
+  const lab = el('label', 'px-rename-label', 'Name in the address'); lab.htmlFor = 'px-rename-input';
+  const line = el('div', 'px-rename-line');
+  const input = el('input'); input.id = 'px-rename-input'; input.type = 'text'; input.value = rn.value;
+  input.maxLength = 63; input.spellcheck = false; input.autocomplete = 'off'; input.autocapitalize = 'none';
+  input.placeholder = r.defaultName;
+  if (pre) line.append(el('span', 'px-rename-affix', pre));
+  line.append(input);
+  if (post) line.append(el('span', 'px-rename-affix', post));
+  const preview = el('div', 'npm-note info');
+  const showPreview = () => {
+    const v = input.value.trim().toLowerCase() || r.defaultName;
+    preview.textContent = v === (r.proxyName || r.defaultName) ? `Now: ${r.domain}` : `New address: ${pre}${v}${post} (was ${r.domain})`;
+  };
+  input.addEventListener('input', () => { rn.value = input.value; showPreview(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); npmRenameSave(r, input.value); }
+    if (e.key === 'Escape') { e.preventDefault(); npmRenameClose(); }
+  });
+  showPreview();
+  box.append(lab, line, preview);
+  // What happens to the proxy host that already answers for the old address.
+  if (r.status === 'exists') {
+    const l = el('label', 'px-autotoggle px-rename-host');
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = rn.host;
+    const say = el('div', 'npm-note info');
+    const explain = () => {
+      say.textContent = cb.checked
+        ? `The proxy host is renamed in Nginx Proxy Manager, so the new address works straight away and the old one stops. Nothing else about the host changes.${r.certificate ? ' It has an SSL certificate, which is for the old name: request a new one for the new name in Nginx Proxy Manager afterwards.' : ''}`
+        : `The host for ${r.domain} stays as it is (it will be listed as having no container, ready to remove), and the new address shows as missing until you create it.`;
+      say.className = `npm-note ${cb.checked && r.certificate ? 'bad' : 'info'}`;
+    };
+    cb.addEventListener('change', () => { rn.host = cb.checked; explain(); });
+    explain();
+    l.append(cb, 'Rename its proxy host in Nginx Proxy Manager too');
+    box.append(l, say);
+  } else if (r.status === 'differs') {
+    box.append(el('div', 'npm-note info', `The host for ${r.domain} sends it somewhere else, so it is left alone.`));
+  } else if (r.status === 'new') {
+    box.append(el('div', 'npm-note info', 'There is no proxy host yet; Create makes it with the new name.'));
+  } else if (r.status === 'duplicate') {
+    box.append(el('div', 'npm-note info', 'Another app wants this same address. Giving this one its own name sorts that out.'));
+  }
+  box.append(el('div', 'npm-note info', `Tiles, bookmarks and the internet view use the new address. If Cloudflare has a route for each name rather than one for *.${post.replace(/^\./, '') || 'your domain'}, add one for the new name.`));
+  if (rn.error) box.append(el('div', 'npm-note bad', rn.error));
+  const btns = el('div', 'npm-bar');
+  btns.append(npmButton('Save', 'primary', () => npmRenameSave(r, input.value)));
+  if (r.proxyName) {
+    const back = npmButton(`Use ${r.defaultName}`, '', () => npmRenameSave(r, ''));
+    back.title = 'Go back to the container\'s own name';
+    btns.append(back);
+  }
+  btns.append(npmButton('Cancel', '', npmRenameClose));
+  box.append(btns);
+  return box;
+}
+
 function npmButton(text, cls, onClick) {
   const b = el('button', `btn small${cls ? ` ${cls}` : ''}`, text);
   b.type = 'button'; b.disabled = npmState.busy;
@@ -461,7 +561,8 @@ function npmRow(r, n, failed, made) {
   } else row.append(el('span', 'npm-pad'));
 
   const main = el('div', 'npm-main');
-  main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}`));
+  main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}${r.proxyName ? `  ·  renamed from ${r.defaultName}` : ''}`));
+  const renaming = npmState.renaming && npmState.renaming.id === r.id;
   const note = (t, cls) => main.append(el('div', `npm-note${cls ? ` ${cls}` : ''}`, t));
   if (failed.get(r.id)) note(failed.get(r.id), 'bad');
   if (reachableHidden && r.hidden) note('Hidden from the homepage, but this proxy host still lets anyone reach it from the internet. Remove it if it should not be reachable.', 'bad');
@@ -475,7 +576,9 @@ function npmRow(r, n, failed, made) {
   if (r.status === 'new' && r.auto && n.auto) note('Will be created automatically at the next check.', 'info');
 
   const acts = el('div', 'npm-acts');
-  if (npmState.confirm === r.id) {
+  if (renaming) {
+    main.append(npmRenameBox(r, n));
+  } else if (npmState.confirm === r.id) {
     // A host that points elsewhere probably serves something else of yours: say exactly what stops working.
     if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to never auto-create afterwards; use Create to give it its own host.`, 'bad');
     acts.append(el('span', 'npm-ask', r.status === 'differs' ? 'Delete it anyway?' : 'Delete from NPM?'));
@@ -496,6 +599,12 @@ function npmRow(r, n, failed, made) {
         np.title = 'Never create a proxy host for this app, automatically or by Create';
         acts.append(np);
       }
+    }
+    // A shorter or friendlier name for the address (npm instead of nginxproxymanager).
+    if (r.defaultName !== undefined) {
+      const b = npmButton('Rename', '', () => npmRenameOpen(r));
+      b.title = `Use another name in this app's address instead of ${r.proxyName ? `"${r.proxyName}"` : 'its container name'}`;
+      acts.append(b);
     }
     // Per app: may automatic creation make this one? Off still lets Create and Add all missing make it.
     if ((r.status === 'new' || r.status === 'exists' || r.status === 'differs') && !r.off) {
@@ -1342,7 +1451,7 @@ $('#editor-reset').addEventListener('click', resetEditor);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
 // Don't refresh under the user while they're typing in an edit field or dragging a tile.
-const busy = () => $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
+const busy = () => !!npmState.renaming || $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
   (document.activeElement && document.activeElement.matches('#title-input, #page-layout, #groups input, #groups select'));
 // No automatic refreshing while editing; the page only changes when you do something.
 setInterval(() => { if (!document.hidden && !state.edit && !busy()) load(true); }, POLL_MS);

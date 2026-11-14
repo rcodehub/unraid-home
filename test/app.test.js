@@ -264,6 +264,77 @@ test('proxy hosts: hidden and unclaimed hosts are removable, remove all / add al
   assert.equal((await c('POST', '/api/npm/proxy', { id: 'plex', auto: 'no' })).status, 400);
 });
 
+test('proxy names: an app gets a friendlier address, and its proxy host can be renamed with it', async () => {
+  const c = client(base('open'));
+  const hosts = async () => (await (await fetch('http://127.0.0.1:18605/__hosts')).json());
+  const names = async () => (await hosts()).flatMap((h) => h.domain_names);
+  const row = (p, id) => p.rows.find((r) => r.id === id);
+  let p = (await c('POST', '/api/npm/plan', {})).json;
+  assert.equal(row(p, 'sonarr').status, 'exists');
+  assert.equal(row(p, 'sonarr').defaultName, 'sonarr');
+  assert.equal(row(p, 'sonarr').proxyName, '');
+  const sonarrHost = row(p, 'sonarr').hostId;
+
+  // Renamed together with its host: same host in NPM (same id, same target), new name only.
+  let r = await c('POST', '/api/npm/rename', { id: 'sonarr', name: 'TV', host: true });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.from, 'sonarr.example.com');
+  assert.equal(r.json.to, 'tv.example.com');
+  assert.equal(r.json.renamedHost, true);
+  const h = (await hosts()).find((x) => x.id === sonarrHost);
+  assert.deepEqual(h.domain_names, ['tv.example.com']);
+  assert.ok(!(await names()).includes('sonarr.example.com'));
+  assert.equal(row(r.json, 'sonarr').status, 'exists');
+  assert.equal(row(r.json, 'sonarr').domain, 'tv.example.com');
+  assert.equal(row(r.json, 'sonarr').proxyName, 'tv');
+  // The tile, the remote view and the bookmarks follow it.
+  const home = (await c('GET', '/api/home')).json;
+  assert.match(home.apps.find((a) => a.id === 'sonarr').remoteUrl, /^https:\/\/tv\.example\.com/);
+
+  // Names that cannot be part of an address, or that another app (or another NPM host) already has.
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'plex', name: 'my tv' })).status, 400);
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'plex', name: 'a.b' })).status, 400);
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'plex', name: '-x' })).status, 400);
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'plex', name: 'tv' })).status, 409);
+  const tok = (await (await fetch('http://127.0.0.1:18605/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'admin@example.com', secret: 'changeme' }) })).json()).token;
+  const npmApi = (method, u, body) => fetch(`http://127.0.0.1:18605${u}`, { method, headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const foreign = await (await npmApi('POST', '/api/nginx/proxy-hosts', { domain_names: ['films.example.com'], forward_scheme: 'http', forward_host: '10.9.9.9', forward_port: 1 })).json();
+  r = await c('POST', '/api/npm/rename', { id: 'plex', name: 'films', host: true });
+  assert.equal(r.status, 409);
+  assert.match(r.json.error, /already has a proxy host for films\.example\.com/);
+  assert.ok((await names()).includes('plex.example.com')); // nothing changed
+  await npmApi('DELETE', `/api/nginx/proxy-hosts/${foreign.id}`);
+
+  // Renamed without its host: the old host stays (listed as having no container), the new address is missing.
+  r = await c('POST', '/api/npm/rename', { id: 'plex', name: 'movies', host: false });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.renamedHost, false);
+  assert.ok((await names()).includes('plex.example.com'));
+  assert.equal(row(r.json, 'plex').status, 'new');
+  assert.equal(row(r.json, 'plex').domain, 'movies.example.com');
+  const old = r.json.rows.find((x) => x.status === 'orphan' && x.domain === 'plex.example.com');
+  assert.ok(old, 'the old host is listed as having no container');
+  assert.equal((await c('POST', '/api/npm/remove', { hosts: [old.hostId] })).status, 200);
+
+  // An address typed in by hand has no automatic name to change.
+  assert.equal((await c('PUT', '/api/apps/radarr', { remoteUrl: 'https://films.example.org' })).status, 200);
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'radarr', name: 'films' })).status, 400);
+  assert.equal((await c('PUT', '/api/apps/radarr', {})).status, 200);
+  assert.equal((await c('POST', '/api/npm/rename', { id: 'nope', name: 'x' })).status, 404);
+
+  // Back to the container's own names; the renamed host follows, and nothing is remembered.
+  r = await c('POST', '/api/npm/rename', { id: 'sonarr', name: '', host: true });
+  assert.equal(r.json.to, 'sonarr.example.com');
+  assert.deepEqual((await hosts()).find((x) => x.id === sonarrHost).domain_names, ['sonarr.example.com']);
+  r = await c('POST', '/api/npm/rename', { id: 'plex', name: 'plex' });
+  assert.equal(row(r.json, 'plex').proxyName, '');
+  assert.equal(row(r.json, 'plex').domain, 'plex.example.com');
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, 'open', 'settings.json'), 'utf8'));
+  assert.equal(saved.apps.sonarr.proxyName, undefined);
+  assert.equal(saved.apps.plex.proxyName, undefined);
+  assert.equal((await c('POST', '/api/npm/sync', { ids: ['plex'] })).status, 200);
+});
+
 test('internet view: only apps with a proxy host, plus home-network links for someone signed in', async () => {
   // A stand-in for Cloudflare's "what is my address" page: the server's public address is 203.0.113.50.
   const ipSrv = require('node:http').createServer((q, r) => r.end('fl=1\nip=203.0.113.50\nts=1\n')).listen(18663);

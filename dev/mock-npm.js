@@ -44,6 +44,17 @@ const server = http.createServer((req, res) => {
       return out(201, h);
     }
     const del = req.url.match(/^\/api\/nginx\/proxy-hosts\/(\d+)$/);
+    // Like NPM: an update may send any subset of a host's fields; a name another host has is refused.
+    if (del && req.method === 'PUT') {
+      const h = hosts.find((x) => x.id === Number(del[1]));
+      if (!h) return out(404, { error: { message: 'Not Found' } });
+      const bad = Object.keys(body || {}).find((k) => !ALLOWED.has(k));
+      if (bad) return out(400, { error: { message: `data must NOT have additional properties (${bad})` } });
+      const taken = (body.domain_names || []).find((d) => hosts.some((x) => x.id !== h.id && (x.domain_names || []).includes(d)));
+      if (taken) return out(400, { error: { message: `${taken} is already in use` } });
+      Object.assign(h, body);
+      return out(200, h);
+    }
     if (del && req.method === 'DELETE') {
       const i = hosts.findIndex((h) => h.id === Number(del[1]));
       if (i < 0) return out(404, { error: { message: 'Not Found' } });

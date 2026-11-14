@@ -235,7 +235,8 @@ async function getApps() {
  *       "detected": { "name": "sonarr", "url": "...", "icon": "...", ... },  <- last scan, for reference
  *       "firstSeen": "2026-10-17T18:20:00.000Z",
  *       "proxy": false,                          <- "no proxy": never give it an NPM proxy host (absent = allowed)
- *       "autoProxy": false                       <- never create its proxy host automatically (Create / Add all still can)
+ *       "autoProxy": false,                      <- never create its proxy host automatically (Create / Add all still can)
+ *       "proxyName": "tv"                        <- name in its automatic address (tv.example.com) instead of the container's
  *     }
  *   },
  *   "links": [ ...custom links... ],
@@ -285,10 +286,15 @@ function cleanDomain(v) {
 
 const remoteDomain = () => settings.remoteDomain || cleanDomain(CFG.remoteDomain);
 
-// The address a container gets when no Remote URL was set for it: https://<container-name>.<domain>
-function autoRemoteUrl(id) {
+// One DNS label: what goes before the main domain (npm in npm.example.com).
+const PROXY_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+const defaultProxyName = (id) => String(id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+
+// The address a container gets when no Remote URL was set for it: https://<name>.<domain>, where the name is
+// the one chosen on the Proxies page (Rename) or else the container's own name.
+function autoRemoteUrl(id, name) {
   const domain = remoteDomain();
-  const host = String(id).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '');
+  const host = name || defaultProxyName(id);
   if (!domain || !host || host.length > 63) return '';
   const url = CFG.remoteTemplate.replace(/\{name\}/g, host).replace(/\{domain\}/g, domain);
   return /^https?:\/\/[^\s]+$/i.test(url) ? url : '';
@@ -360,6 +366,7 @@ function normalizeEntry(e) {
     ...(e.firstSeen ? { firstSeen: String(e.firstSeen) } : {}),
     ...(e.proxy === false ? { proxy: false } : {}),
     ...(e.autoProxy === false ? { autoProxy: false } : {}),
+    ...(PROXY_NAME.test(e.proxyName || '') ? { proxyName: e.proxyName } : {}),
   };
 }
 
@@ -520,7 +527,7 @@ function applySettings(app) {
   if (app.state !== 'running' && e.detected.url) auto.url = e.detected.url;
   // Remote URL: the container's own label, else (if a domain is set) https://<container-name>.<domain> for anything with a web UI.
   let fromDomain = false;
-  if (!auto.remoteUrl && (auto.url || e.custom.url)) { auto.remoteUrl = autoRemoteUrl(app.id); fromDomain = !!auto.remoteUrl; }
+  if (!auto.remoteUrl && (auto.url || e.custom.url)) { auto.remoteUrl = autoRemoteUrl(app.id, e.proxyName); fromDomain = !!auto.remoteUrl; }
   const out = { ...app, auto, custom: { ...e.custom }, firstSeen: e.firstSeen || null };
   for (const k of EDITABLE) out[k] = e.custom[k] || auto[k];
   out.url = out.url || null;
@@ -802,6 +809,8 @@ async function npmItems() {
         id: a.id, name: a.name, domain: r.hostname.toLowerCase(), scheme: l.protocol.slice(0, -1),
         host: l.hostname, port: Number(l.port) || (l.protocol === 'https:' ? 443 : 80),
         hidden: !!a.hidden, off, noAuto, auto: !a.hidden && !off && !noAuto && inScope,
+        // Renamable on the Proxies page: only addresses made up from the main domain (not typed in or labelled).
+        ...(a.remoteAuto ? { proxyName: e.proxyName || '', defaultName: defaultProxyName(a.id) } : {}),
       });
     } catch { /* unusable address: skip it */ }
   }
@@ -1244,6 +1253,67 @@ async function handleApi(req, res, rawPath, ctx) {
       if (e instanceof HttpError) throw e;
       throw new HttpError(502, e.message);
     }
+  }
+
+  /*
+   * POST /api/npm/rename { "id": "nginxproxymanager", "name": "npm", "host": true }
+   *   Gives an app another name in its automatic address (npm.example.com instead of
+   *   nginxproxymanager.example.com). A blank name goes back to the container's name. With "host": true and a
+   *   proxy host in place for the old address, that host is renamed in Nginx Proxy Manager too (only the one
+   *   name changes; everything else about the host stays). Without it, the old host is left alone and shows
+   *   up as having no container, ready to remove.
+   */
+  if (rawPath === '/api/npm/rename' && m === 'POST') {
+    const b = await readJson(req);
+    if (typeof b.id !== 'string' || !VALID_ID.test(b.id) || typeof b.name !== 'string' || (b.host !== undefined && typeof b.host !== 'boolean')) {
+      throw new HttpError(400, 'Expected { "id": "<container>", "name": "<new name or blank>", "host": true|false }');
+    }
+    if (!settings.apps[b.id]) throw new HttpError(404, 'No such container');
+    const name = b.name.trim().toLowerCase().replace(/\.+$/, '');
+    if (name && !PROXY_NAME.test(name)) {
+      throw new HttpError(400, `"${b.name.trim().slice(0, 70)}" can't be part of an address. Use letters, numbers and dashes only (no dots or spaces), up to 63 characters, not starting or ending with a dash.`);
+    }
+    const items = await npmItems();
+    const it = items.find((x) => x.id === b.id);
+    if (!it || it.defaultName === undefined) {
+      throw new HttpError(400, 'This app\'s internet address was typed in by hand or set by a label, so it has no automatic name to change. Change it in Edit mode (Remote URL) instead.');
+    }
+    const keep = name === it.defaultName ? '' : name; // its own container name: nothing to remember
+    const to = (() => { try { return new URL(autoRemoteUrl(b.id, keep)).hostname.toLowerCase(); } catch { return ''; } })();
+    if (!to) throw new HttpError(400, 'That name makes an address that is too long. Pick a shorter one.');
+    const from = it.domain;
+    const other = items.find((x) => x.id !== b.id && x.domain === to);
+    if (other) throw new HttpError(409, `${to} is already the address of ${other.name}. Pick another name.`);
+    let renamed = null;
+    if (to !== from && npm.configured) {
+      try {
+        const have = await npm.hosts();
+        const taken = have.get(to);
+        const mine = have.get(from);
+        const ours = mine && npm.matchOf(it, have) === 'exists';
+        if (taken && !(ours && taken.id === mine.id)) {
+          throw new HttpError(409, `Nginx Proxy Manager already has a proxy host for ${to} (sending it to ${taken.forward_scheme}://${taken.forward_host}:${taken.forward_port}). Remove it or pick another name.`);
+        }
+        if (b.host && ours) {
+          renamed = await npm.rename(mine.id, from, to);
+          npmSeen.at = 0;
+        }
+      } catch (e) {
+        if (e instanceof HttpError) throw e;
+        throw new HttpError(502, `Nothing was changed: ${e.message}`);
+      }
+    }
+    const e = settings.apps[b.id];
+    if (keep) e.proxyName = keep; else delete e.proxyName;
+    await saveSettings();
+    if (to !== from) {
+      const what = `${from} → ${to}${renamed ? ' (proxy host renamed)' : ''}`;
+      events.add({ type: 'npm_renamed', detail: what });
+      console.log(`npm: ${it.name} renamed ${what} from ${ctx.ip}`);
+    }
+    const out = { ok: true, from, to, renamedHost: !!renamed, certificate: !!(renamed && renamed.certificate) };
+    if (!npm.configured) return send(res, 200, out);
+    try { return send(res, 200, { ...out, ...(await npmPlan()) }); } catch (err) { throw new HttpError(502, err.message); }
   }
 
   // POST /api/npm/proxy { "id": "sonarr", "allow": false, "auto": false }  -> per-app proxy choices:

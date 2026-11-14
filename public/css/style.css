@@ -674,6 +674,18 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 /* Nginx Proxy Manager panel: per-row actions and warnings */
 .npm-acts { flex: none; display: flex; align-items: center; gap: 6px; }
 .npm-acts .btn.small { font-size: 12px; padding: 4px 10px; }
+/* Rename box on the Proxies page */
+.px-rename { margin-top: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); display: grid; gap: 6px; }
+.px-rename-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.px-rename-line { display: flex; align-items: center; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); padding: 0 10px; }
+.px-rename-line:focus-within { border-color: var(--accent); }
+.remote-box .px-rename-line input { /* opts out of .remote-box input: the line around it is the box */
+  flex: 1 1 8ch; width: auto; min-width: 4ch; max-width: none; border: 0; outline: 0; box-shadow: none; border-radius: 0;
+  background: transparent; color: var(--text); font: inherit; padding: 7px 0; margin: 0;
+}
+.px-rename-affix { flex: 0 1 auto; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.remote-box .px-autotoggle.px-rename-host { display: inline-flex; flex-wrap: nowrap; justify-self: start; white-space: normal; max-width: 100%; font-size: 12px; gap: 6px; }
+.px-rename .npm-bar { margin: 2px 0 0; }
 .npm-ask { font-size: 12px; font-weight: 600; color: var(--danger); }
 .npm-note.info { color: var(--muted); }
 .npm-note.bad { color: var(--danger); }

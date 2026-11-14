@@ -269,3 +269,8 @@ Fixed
 - **Internet addresses could be left out even though they worked.** Hosts in Nginx Proxy Manager set up the usual Unraid way — forwarding to the container's name and internal port (`sonarr:8989`) rather than the server's address and published port — were treated as pointing somewhere else. So the bookmarks file had no internet links (its *Internet addresses* and *Both* choices were greyed out), the remote view hid those apps, and the Proxies page listed them under *Points elsewhere*. A host for an app's address now counts as working wherever it forwards, and one that forwards to the app's container name is shown *In place*.
 - **The bookmarks window never greys a choice out without saying why.** Each choice shows how many links it gives; when one gives none, the window says why (no main domain set yet, or which apps have no proxy host) and what to do.
 - Right after creating or removing a proxy host, the remote view and the bookmarks file could use NPM's old host list for up to a minute. They now wait briefly for the fresh one.
+
+## 1.11.0 — 2026-11-14
+
+Added
+- **Rename an app's address** on the Proxies page: `npm.example.com` instead of `nginxproxymanager.example.com`, without renaming the container. If the app already has a proxy host, Nginx Proxy Manager's host is renamed with it (only its address changes; untick that to leave the old host alone, listed as having no container). Names another app or another NPM host already uses are refused, and a blank name goes back to the container's name. Tiles, bookmarks, the internet view and automatic creation follow the new name. This is the one edit the page ever makes to an existing host, and only when you ask for it. Renames can be sent as alerts (*An app gets a new internet address*).
