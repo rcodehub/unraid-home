@@ -25,23 +25,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Zip the extension (one folder inside, ready for Load unpacked)
+      - name: Package it for Chrome (.zip, one folder inside) and Firefox (.xpi, files at the top)
         run: |
           VERSION=$(python3 -c "import json; print(json.load(open('extension/manifest.json'))['version'])")
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          mkdir -p build/unraid-home-bookmarks
+          mkdir -p build/unraid-home-bookmarks build/firefox
           cp -r extension/. build/unraid-home-bookmarks/
+          rm build/unraid-home-bookmarks/manifest.firefox.json
           (cd build && zip -r -X ../unraid-home-bookmarks.zip unraid-home-bookmarks)
+          cp -r extension/. build/firefox/
+          mv build/firefox/manifest.firefox.json build/firefox/manifest.json
+          (cd build/firefox && zip -r -X ../../unraid-home-bookmarks.xpi .)
           unzip -l unraid-home-bookmarks.zip
+          unzip -l unraid-home-bookmarks.xpi
 
       - name: Publish it on the bookmarks-extension release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="Unraid Home Bookmarks browser extension ${VERSION} (Chrome, Edge, Brave). Unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. See Bookmarks extension in the README. Built from ${GITHUB_SHA::7}."
+          NOTES="Unraid Home Bookmarks browser extension ${VERSION}. unraid-home-bookmarks.zip is for Chrome, Edge and Brave: unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. unraid-home-bookmarks.xpi is for Firefox (unsigned: Developer Edition, Nightly or ESR with xpinstall.signatures.required set to false, or temporarily from about:debugging). See Bookmarks extension in the README. Built from ${GITHUB_SHA::7}."
           if gh release view bookmarks-extension >/dev/null 2>&1; then
-            gh release upload bookmarks-extension unraid-home-bookmarks.zip --clobber
+            gh release upload bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi --clobber
             gh release edit bookmarks-extension --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false
           else
-            gh release create bookmarks-extension unraid-home-bookmarks.zip --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false --target "$GITHUB_SHA"
+            gh release create bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false --target "$GITHUB_SHA"
           fi
