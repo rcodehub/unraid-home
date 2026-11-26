@@ -6,6 +6,8 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
+# The Unraid Home Bookmarks browser extension, offered as a download on the page
+COPY extension ./extension
 
 ENV NODE_ENV=production \
     PORT=8080 \

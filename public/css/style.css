@@ -750,8 +750,46 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 #bm-dialog .bm-warn { margin: 0; font-size: 13px; color: var(--warn); }
 #bm-dialog .bm-how { font-size: 13px; color: var(--muted); }
 #bm-dialog .bm-how summary { cursor: pointer; color: var(--text); font-weight: 600; }
-#bm-dialog .bm-how ul { margin: 8px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+#bm-dialog .bm-how ul, #bm-dialog .bm-how ol { margin: 8px 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+#bm-dialog .bm-ext {
+  display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+}
+#bm-dialog .bm-ext[hidden], #bm-dialog .bm-how[hidden] { display: none; }
+#bm-dialog .bm-ext-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 13px; }
+#bm-dialog .bm-ext .btn { flex: none; text-decoration: none; white-space: nowrap; }
+
+/* Footer: version and the extension download */
+.footer a { color: inherit; }
+.footer a:hover { color: var(--accent); }
+
+/* Clickable addresses (Visitors and Activity panels) and the address popup */
+.ip-link {
+  appearance: none; border: 0; background: none; padding: 0; margin: 0; font: inherit; color: var(--accent);
+  cursor: pointer; text-decoration: underline dotted; text-underline-offset: 2px;
+}
+.ip-link:hover, .ip-link:focus-visible { text-decoration-style: solid; }
+#ip-dialog { width: min(600px, calc(100vw - 24px)); }
+#ip-dialog #ip-title { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 17px; overflow-wrap: anywhere; }
+#ip-body { display: flex; flex-direction: column; gap: 14px; font-size: 13.5px; }
+#ip-body h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+#ip-body .ip-grid { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+#ip-body .ip-grid dt { color: var(--muted); }
+#ip-body .ip-grid dd { margin: 0; overflow-wrap: anywhere; }
+#ip-body .ip-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+#ip-body .ip-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--bg); }
+#ip-body .ip-chip.bad { border-color: color-mix(in srgb, var(--danger) 50%, var(--border)); color: var(--danger); }
+#ip-body .ip-links { display: flex; flex-wrap: wrap; gap: 8px; }
+#ip-body .ip-links a { text-decoration: none; }
+#ip-body .ip-events { max-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+#ip-body .ip-events div { padding: 5px 10px; border-bottom: 1px solid var(--border); font-size: 12.5px; overflow-wrap: anywhere; }
+#ip-body .ip-events div:last-child { border-bottom: 0; }
+#ip-body .ip-note { color: var(--muted); font-size: 12.5px; margin: 0; }
+#ip-body .ip-warn { color: var(--warn); font-size: 12.5px; margin: 0; }
+#ip-body code { font-size: 12px; }
+@media (max-width: 520px) { #ip-body .ip-grid { grid-template-columns: 1fr; gap: 0 0; } #ip-body .ip-grid dd { margin-bottom: 6px; } }
 @media (max-width: 640px) {
   .bm-link span { display: none; }
   #bm-dialog .row { flex-direction: column; align-items: stretch; }
 }
+#ip-body a:not(.btn) { color: var(--accent); }

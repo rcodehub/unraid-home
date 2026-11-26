@@ -180,7 +180,8 @@ function vizTile(label, value, note) {
   return t;
 }
 
-function vizTable(title, rows, unit) {
+// nameEl: optional (name) -> Node, to show the name as something other than plain text (addresses).
+function vizTable(title, rows, unit, nameEl) {
   const box = el('div', 'viz-col');
   if (title) box.append(el('h5', null, title));
   if (!rows.length) { box.append(el('p', 'hint', 'Nothing yet.')); return box; }
@@ -188,7 +189,8 @@ function vizTable(title, rows, unit) {
   const list = el('div', 'viz-bars');
   for (const r of rows) {
     const row = el('div', 'viz-bar-row');
-    const name = el('span', 'viz-bar-name', r.name);
+    const name = el('span', 'viz-bar-name');
+    if (nameEl) name.append(nameEl(r.name)); else name.textContent = r.name;
     const track = el('span', 'viz-bar-track');
     const fill = el('span', 'viz-bar-fill');
     fill.style.width = `${Math.max(3, (r.count / max) * 100)}%`;
@@ -260,7 +262,7 @@ function visitorsBox(d) {
   cols.append(
     vizTable('Most opened apps', v.opens),
     vizTable('Countries', v.countries),
-    vizTable(v.ipMode === 'none' ? 'Addresses (not recorded)' : 'Busiest addresses', v.ips),
+    vizTable(v.ipMode === 'none' ? 'Addresses (not recorded)' : 'Busiest addresses', v.ips, '', ipLink),
     vizTable('Browsers', v.agents),
   );
   box.append(cols);
@@ -314,7 +316,7 @@ function visitorsBox(d) {
       const row = el('div', 'sec-line');
       const kind = RECENT_LABELS[e.kind] || e.kind.replace(/_/g, ' ');
       row.append(el('span', 'sec-chip', kind));
-      row.append(`${new Date(e.t).toLocaleString()} · ${e.ip || 'address not recorded'}${e.country && e.country !== 'XX' ? ` (${e.country})` : ''}${e.detail ? ` · ${e.detail}` : ''}`);
+      row.append(`${new Date(e.t).toLocaleString()} · `, e.ip ? ipLink(e.ip) : 'address not recorded', `${e.country && e.country !== 'XX' ? ` (${e.country})` : ''}${e.detail ? ` · ${e.detail}` : ''}`);
       list.append(row);
     }
     box.append(list);

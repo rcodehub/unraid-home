@@ -305,6 +305,55 @@ module.exports = function createAnalytics(opts = {}) {
     return out;
   }
 
+  /*
+   * Everything recorded about one address, for the address popup: the whole raw log of the last
+   * ANALYTICS_RAW_DAYS days (only lines that mention it are parsed), plus how many events the daily
+   * rollup counted for it on older days.
+   */
+  async function history(ip) {
+    if (!enabled || !ip) return null;
+    await queue(flush);
+    const needle = `"ip":${JSON.stringify(ip)}`;
+    const out = { total: 0, first: '', last: '', kinds: {}, countries: {}, agents: {}, paths: {}, remote: 0, lan: 0, recent: [], olderDays: 0, olderEvents: 0 };
+    const recent = [];
+    for (let i = rawDays; i >= 0; i--) {
+      const d = dayOf(Date.now() - i * DAY_MS);
+      let text = '';
+      try { text = await fsp.readFile(rawFile(d), 'utf8'); } catch { continue; } // eslint-disable-line no-continue
+      for (const line of text.split('\n')) {
+        if (!line.includes(needle)) continue; // eslint-disable-line no-continue
+        let e;
+        try { e = JSON.parse(line); } catch { continue; } // eslint-disable-line no-continue
+        if (e.ip !== ip) continue; // eslint-disable-line no-continue
+        out.total++;
+        if (!out.first) out.first = e.t;
+        out.last = e.t;
+        bump(out.kinds, e.kind);
+        if (e.country && e.country !== 'XX') bump(out.countries, e.country);
+        if (e.agent) bump(out.agents, e.agent);
+        if (e.kind === 'probe' && e.path) bump(out.paths, e.path);
+        if (e.remote) out.remote++; else out.lan++;
+        recent.push({ t: e.t, kind: e.kind, path: e.path || '', detail: e.detail || '', country: e.country || '' });
+        if (recent.length > 200) recent.shift();
+      }
+    }
+    out.recent = recent.slice(-30).reverse();
+    // Older days only survive as per-day address counts in the rollup.
+    const cut = dayOf(Date.now() - rawDays * DAY_MS);
+    for (const [day, r] of Object.entries(days)) {
+      if (day >= cut || !r.ips || !r.ips[ip]) continue; // eslint-disable-line no-continue
+      out.olderDays++;
+      out.olderEvents += r.ips[ip];
+    }
+    const top = (obj, n) => Object.entries(obj).sort((a, b) => b[1] - a[1]).slice(0, n).map(([name, count]) => ({ name, count }));
+    out.kinds = top(out.kinds, 20);
+    out.countries = top(out.countries, 10);
+    out.agents = top(out.agents, 8);
+    out.paths = top(out.paths, 15);
+    out.ipMode = ipMode;
+    return out;
+  }
+
   // Everything the dashboard needs for the last `days` days, in one object.
   function summary(span = 30) {
     const n = Math.max(1, Math.min(keepDays, Math.floor(span) || 30));
@@ -369,7 +418,7 @@ module.exports = function createAnalytics(opts = {}) {
   // Called on shutdown so the last few events aren't lost.
   const stop = () => queue(async () => { await flush(); dirty = true; await saveRollup(); });
 
-  return { start, stop, record, check, recent, summary, enabled, agentName, flush: () => queue(async () => { await flush(); await saveRollup(); }) };
+  return { start, stop, record, check, recent, history, summary, enabled, agentName, flush: () => queue(async () => { await flush(); await saveRollup(); }) };
 };
 module.exports.agentName = agentName;
 module.exports.maskIp = maskIp;

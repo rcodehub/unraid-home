@@ -102,6 +102,18 @@
     </form>
   </dialog>
 
+  <dialog id="ip-dialog" aria-labelledby="ip-title">
+    <form method="dialog" id="ip-form">
+      <h2 id="ip-title">Address details</h2>
+      <div id="ip-body"></div>
+      <div class="dialog-actions">
+        <button type="button" id="ip-copy" class="btn">Copy address</button>
+        <span class="spacer"></span>
+        <button type="submit" class="btn primary">Close</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="bm-dialog" aria-labelledby="bm-title">
     <form id="bm-form" method="dialog">
       <h2 id="bm-title">Browser bookmarks</h2>
@@ -122,9 +134,21 @@
         </ul>
         <p class="hint">Importing again adds a second copy rather than updating the first, so delete the old folder first.</p>
       </details>
-      <details class="bm-how">
-        <summary>Keep it up to date automatically</summary>
-        <p class="hint">The <strong>Unraid Home Bookmarks</strong> browser extension (Chrome, Edge or Brave) keeps a folder like this in step with the page by itself: new apps are added, renamed ones updated and removed ones deleted, whenever the browser is on your home network. It is in the <code>extension</code> folder of the unraid-home repository; the README's <em>Browser bookmark sync</em> section says how to install it.</p>
+      <div class="bm-ext" id="bm-ext" hidden>
+        <div class="bm-ext-text">
+          <strong>Keep it up to date automatically</strong>
+          <span class="hint">The Unraid Home Bookmarks extension for Chrome, Edge or Brave keeps this folder in step with the page by itself while you're on your home network: new apps added, renamed ones updated, removed ones deleted.</span>
+        </div>
+        <a class="btn" id="bm-ext-get" href="downloads/unraid-home-bookmarks.zip" download>Download extension</a>
+      </div>
+      <details class="bm-how" id="bm-ext-how" hidden>
+        <summary>How to install the extension</summary>
+        <ol>
+          <li>Unzip the download somewhere it can stay (for example Documents). It makes a folder called <code>unraid-home-bookmarks</code>.</li>
+          <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>), turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and choose that folder.</li>
+          <li>Click the extension's toolbar button, then <strong>Settings</strong>. Enter this page's address, <span id="bm-ext-addr"></span>, and press <strong>Save and sync</strong>, then <strong>Allow</strong>.</li>
+        </ol>
+        <p class="hint">Leave the folder where it is: the browser runs the extension from it. To update the extension, unzip a new download over it and press the reload button on its card in the extensions page.</p>
       </details>
       <div class="dialog-actions">
         <span class="spacer"></span>
@@ -182,5 +206,6 @@
   <script src="js/clock.js"></script>
   <script src="js/app.js"></script>
   <script src="js/bookmarks-ui.js"></script>
+  <script src="js/ipinfo-ui.js"></script>
 </body>
 </html>

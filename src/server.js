@@ -42,6 +42,11 @@ for (const [, o] of options.BY_KEY) {
   Object.defineProperty(CFG, o.prop, { get: () => read(o.key), enumerable: true });
 }
 const { summarize } = require('./summaries');
+const ipinfo = require('./ipinfo');
+const { zipDirectory } = require('./zip');
+
+// This app's version, shown at the bottom of the page (home network only).
+const VERSION = (() => { try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).version || ''; } catch { return ''; } })();
 const events = require('./events')({ configDir: CFG.configDir });
 const analytics = require('./analytics')({
   configDir: CFG.configDir, enabled: CFG.analytics, keepDays: CFG.analyticsDays, rawDays: CFG.analyticsRawDays, ipMode: CFG.analyticsIpMode,
@@ -699,6 +704,7 @@ async function buildPayload(ctx) {
 
   return {
     title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
+    version: remote ? '' : VERSION, extension: !remote && extensionAvailable(),
     clock: { style: CFG.clock, face: CFG.clockFace, h24: CFG.clock24h, seconds: CFG.clockSeconds, date: CFG.clockDate },
     remoteDomain: remote ? '' : settings.remoteDomain, remoteDomainDefault: remote ? '' : cleanDomain(CFG.remoteDomain),
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
@@ -1078,6 +1084,19 @@ async function handleApi(req, res, rawPath, ctx) {
       internet: i.internet ? http(i.remoteUrl) : '',
     })).filter((i) => i.home || i.internet);
     return send(res, 200, { title: d.title, groups: d.groups, items, error: d.error || null, at: new Date().toISOString() });
+  }
+
+  /*
+   * GET /api/ipinfo?ip=13.213.9.122 — the address popup on the Visitors and Activity panels (home network
+   * only): who the address is registered to (RDAP, the modern WHOIS) and its reverse DNS, for public
+   * addresses, plus everything the visitor history recorded from it.
+   */
+  if (rawPath === '/api/ipinfo' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'Address details are only shown from your home network');
+    const ip = ipinfo.normalize(new URL(req.url, 'http://x').searchParams.get('ip'));
+    if (!ip) throw new HttpError(400, 'That is not an IP address');
+    const [who, seen] = await Promise.all([ipinfo.lookup(ip), analytics.history(ip)]);
+    return send(res, 200, { ...who, seen });
   }
 
   // GET /api/activity — recent sign-ins, lockouts, alerts-worthy events (your home network only)
@@ -1774,6 +1793,30 @@ function probed(req, ctx, p) {
   });
 }
 
+/*
+ * The Unraid Home Bookmarks browser extension (extension/ in the repository, copied into the image), as
+ * one .zip that unpacks to the folder Chrome's "Load unpacked" wants. Built once, the first time it's asked
+ * for. Same login rules as the page.
+ */
+const EXTENSION_DIR = path.join(__dirname, '..', 'extension');
+const EXTENSION_ZIP = '/downloads/unraid-home-bookmarks.zip';
+let extensionZip = null;
+function extensionAvailable() {
+  try { return fs.statSync(path.join(EXTENSION_DIR, 'manifest.json')).isFile(); } catch { return false; }
+}
+function serveExtension(req, res) {
+  if (!extensionAvailable()) throw new HttpError(404, 'The bookmarks extension is not included in this build');
+  if (!extensionZip) extensionZip = zipDirectory(EXTENSION_DIR, 'unraid-home-bookmarks');
+  res.writeHead(200, {
+    'Content-Type': 'application/zip',
+    'Content-Disposition': 'attachment; filename="unraid-home-bookmarks.zip"',
+    'Content-Length': extensionZip.length,
+    'Cache-Control': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(req.method === 'HEAD' ? undefined : extensionZip);
+}
+
 async function serveStatic(req, res, rawPath, ctx) {
   let p;
   try { p = decodeURIComponent(rawPath); } catch { throw new HttpError(400, 'Bad path'); }
@@ -1834,6 +1877,7 @@ const server = http.createServer({ maxHeaderSize: 16384 }, async (req, res) => {
     if (rawPath.startsWith('/api/')) await handleApi(req, res, rawPath, ctx);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/backgrounds/')) await serveBackground(req, res, rawPath);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/icons/')) await serveIcon(req, res, rawPath);
+    else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath === EXTENSION_ZIP) serveExtension(req, res);
     else if (req.method === 'GET' || req.method === 'HEAD') await serveStatic(req, res, rawPath, ctx);
     else throw new HttpError(405, 'Method not allowed');
   } catch (e) {

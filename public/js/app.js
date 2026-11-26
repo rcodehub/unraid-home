@@ -272,8 +272,22 @@ function render() {
   const running = d.apps.filter((a) => a.state === 'running').length;
   const when = d.scannedAt ? new Date(d.scannedAt).toLocaleTimeString() : '—';
   const nShown = d.remote ? allItems().length : 0;
-  $('#footer').textContent = d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
-    : `${running} of ${d.apps.length} containers running · last scan ${when}`;
+  const foot = $('#footer');
+  foot.replaceChildren(d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
+    : `${running} of ${d.apps.length} containers running · last scan ${when}`);
+  // Home network: which version this is, and the bookmarks extension.
+  if (!d.remote && d.version) {
+    const v = el('a', null, `Unraid Home ${d.version}`);
+    v.href = 'https://github.com/rcodehub/unraid-home/blob/main/CHANGELOG.md';
+    v.target = '_blank'; v.rel = 'noopener noreferrer'; v.title = 'What changed in each version';
+    foot.append(' · ', v);
+  }
+  if (!d.remote && d.extension) {
+    const x = el('a', null, 'Bookmarks extension');
+    x.href = 'downloads/unraid-home-bookmarks.zip'; x.download = '';
+    x.title = 'Download the browser extension that keeps a bookmarks folder of your apps up to date (Chrome, Edge, Brave). The Bookmarks window says how to install it.';
+    foot.append(' · ', x);
+  }
 }
 
 /* ---------------------------------------------------------------- Groups */

@@ -936,3 +936,110 @@ test('bookmark sync list: home network only, addresses filled in, same login rul
   assert.equal(ok.status, 200);
   assert.ok(ok.json.items.length > 0);
 });
+
+test('version and the bookmarks extension download on the home network', async () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  const c = client(base('open'));
+  const home = (await c('GET', '/api/home')).json;
+  assert.equal(home.version, pkg.version);
+  assert.equal(home.extension, true);
+  // Not shown over the internet.
+  const away = (await c('GET', '/api/home', undefined, { 'X-Forwarded-For': '203.0.113.9' })).json;
+  assert.ok(!away.version);
+  assert.ok(!away.extension);
+
+  const r = await fetch(`${base('open')}/downloads/unraid-home-bookmarks.zip`);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('content-type'), 'application/zip');
+  const zip = Buffer.from(await r.arrayBuffer());
+  assert.equal(zip.readUInt32LE(0), 0x04034b50); // "PK\3\4"
+  // Every file of extension/ is in it, under one folder, and unpacks to the same bytes.
+  const zlib = require('node:zlib');
+  const files = {};
+  let at = 0;
+  while (zip.readUInt32LE(at) === 0x04034b50) {
+    const size = zip.readUInt32LE(at + 18);
+    const nameLen = zip.readUInt16LE(at + 26);
+    const name = zip.toString('utf8', at + 30, at + 30 + nameLen);
+    const start = at + 30 + nameLen + zip.readUInt16LE(at + 28);
+    files[name] = zlib.inflateRawSync(zip.subarray(start, start + size));
+    at = start + size;
+  }
+  const want = [];
+  const walk = (dir, rel = '') => { for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(dir, p); else want.push(p); } };
+  walk(path.join(root, 'extension'));
+  assert.ok(want.includes('manifest.json'));
+  for (const f of want) assert.ok(files[`unraid-home-bookmarks/${f}`]?.equals(fs.readFileSync(path.join(root, 'extension', f))), f);
+  assert.equal(JSON.parse(files['unraid-home-bookmarks/manifest.json']).manifest_version, 3);
+});
+
+test('address details: registry record, reverse DNS and what the history saw, home network only', async () => {
+  // A stand-in for rdap.org, answering like ARIN does for an Amazon address.
+  const http = require('node:http');
+  let asked = [];
+  const rdapJson = {
+    objectClassName: 'ip network', handle: 'NET-13-212-0-0-2', name: 'AMAZON-SIN', type: 'ALLOCATION', port43: 'whois.arin.net',
+    startAddress: '13.212.0.0', endAddress: '13.213.255.255', cidr0_cidrs: [{ v4prefix: '13.212.0.0', length: 15 }],
+    events: [{ eventAction: 'registration', eventDate: '2020-04-28T19:38:26-04:00' }, { eventAction: 'last changed', eventDate: '2021-02-10T09:46:03-05:00' }],
+    entities: [{
+      roles: ['registrant'], handle: 'ADSS-3',
+      vcardArray: ['vcard', [['version', {}, 'text', '4.0'], ['fn', {}, 'text', 'Amazon Data Services Singapore'], ['adr', { label: 'PO Box 482\nSingapore\n049481\nSingapore' }, 'text', ['', '', '', '', '', '', '']], ['kind', {}, 'text', 'org']]],
+      entities: [{ roles: ['abuse'], handle: 'AEA8-ARIN', vcardArray: ['vcard', [['fn', {}, 'text', 'Amazon EC2 Abuse'], ['email', {}, 'text', 'trustandsafety@support.aws.com'], ['tel', { type: ['work', 'voice'] }, 'text', '+1-206-555-0000']]] }],
+    }],
+  };
+  const rdapSrv = http.createServer((req, res) => {
+    asked.push(req.url);
+    if (req.url === '/ip/13.213.9.122') { res.writeHead(200, { 'Content-Type': 'application/rdap+json' }); res.end(JSON.stringify(rdapJson)); return; }
+    res.writeHead(404); res.end('{}');
+  });
+  await new Promise((r) => rdapSrv.listen(18666, '127.0.0.1', r));
+  try {
+    start('src/server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18667', CONFIG_DIR: path.join(tmp, 'ipinfo'), PASSWORD: PW, RDAP_URL: 'http://127.0.0.1:18666/ip/' });
+    await waitFor('http://127.0.0.1:18667/api/health');
+    const c = client('http://127.0.0.1:18667');
+    // Some history from the address, through the tunnel: a wrong password, a sign-in, then a scan.
+    const outside = { 'X-Forwarded-For': '13.213.9.122', 'CF-IPCountry': 'SG' };
+    const o = client('http://127.0.0.1:18667');
+    await o('POST', '/api/login', { password: 'wrong wrong wrong' }, outside);
+    assert.equal((await o('POST', '/api/login', { password: PW }, outside)).status, 200);
+    assert.equal((await o('GET', '/wp-login.php', undefined, outside)).status, 404);
+
+    const r = await c('GET', '/api/ipinfo?ip=13.213.9.122');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.public, true);
+    assert.equal(r.json.rdap.name, 'AMAZON-SIN');
+    assert.equal(r.json.rdap.org, 'Amazon Data Services Singapore');
+    assert.equal(r.json.rdap.abuseEmail, 'trustandsafety@support.aws.com');
+    assert.deepEqual(r.json.rdap.cidrs, ['13.212.0.0/15']);
+    assert.equal(r.json.rdap.registry, 'ARIN');
+    assert.equal(r.json.rdap.range, '13.212.0.0 – 13.213.255.255');
+    assert.ok(Array.isArray(r.json.rdns));
+    const seen = r.json.seen;
+    assert.ok(seen.total >= 3, JSON.stringify(seen));
+    assert.ok(seen.kinds.some((k) => k.name === 'probe'));
+    assert.ok(seen.kinds.some((k) => k.name === 'login_fail'));
+    assert.ok(seen.paths.some((p) => p.name === '/wp-login.php'));
+    assert.deepEqual(seen.countries.map((x) => x.name), ['SG']);
+    assert.ok(seen.first && seen.last);
+
+    // Asked again: answered from the cache, not the registry.
+    asked = [];
+    assert.equal((await c('GET', '/api/ipinfo?ip=13.213.9.122')).status, 200);
+    assert.deepEqual(asked, []);
+    // An address on your own network is never sent anywhere.
+    const lan = await c('GET', '/api/ipinfo?ip=192.168.1.20');
+    assert.equal(lan.json.public, false);
+    assert.equal(lan.json.rdap, undefined);
+    assert.deepEqual(asked, []);
+    // A registry with no record says so, without failing the popup.
+    const none = await c('GET', '/api/ipinfo?ip=8.8.4.4');
+    assert.equal(none.status, 200);
+    assert.equal(none.json.rdap, null);
+    assert.match(none.json.rdapError, /No registry/);
+    // Not an address; and not from outside.
+    assert.equal((await c('GET', '/api/ipinfo?ip=example.com')).status, 400);
+    assert.equal((await c('GET', '/api/ipinfo?ip=1.2.3.4', undefined, { 'X-Forwarded-For': '203.0.113.9' })).status, 401);
+  } finally {
+    rdapSrv.close();
+  }
+});

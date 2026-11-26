@@ -280,3 +280,10 @@ Added
 Added
 - **Browser bookmark sync.** A new browser extension, *Unraid Home Bookmarks* (`extension/` in the repository; Chrome, Edge, Brave), keeps a bookmarks folder in step with the homepage: new apps are added, renamed or re-addressed ones updated, removed ones deleted, on a timer and when the browser starts. Same choices as the bookmarks file (folder name, home/internet/both, group sub-folders, hidden apps) plus where the folder goes. It only works on your home network; away from home, or if the homepage lists nothing, it leaves the folder alone. It only ever touches its own folder, and edits in place so the browser's own sync carries changes to other devices.
 - `GET /api/bookmarks`: the read-only list the extension reads (home network only; each app's home-network address with the server's address filled in, and its internet address when it really works).
+
+## 1.13.0 — 2026-11-26
+
+Added
+- **Address details.** Click any address on the Visitors panel (recent failed sign-ins and blocked requests, busiest addresses) or in the Activity log for a popup: who it is registered to (network, owner, range, country, registry, dates, abuse contact; RDAP via rdap.org), its reverse DNS, and everything the visitor history recorded from it (first and last seen, countries, kinds of event, scanned paths, latest events). Links open it on whois.com, AbuseIPDB, ipinfo.io, Shodan and bgp.he.net. Home network only; your own network's addresses are never looked up; answers are cached for a day.
+- **Version number** at the bottom of the page (home network only), linking to this changelog.
+- **Extension download.** The bookmarks extension is now in the image and can be downloaded from the page: *Bookmarks extension* at the bottom, or *Download extension* in the Bookmarks window, which also says how to install it. A GitHub workflow publishes the same zip on the `bookmarks-extension` release, linked from the README.

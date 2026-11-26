@@ -144,6 +144,11 @@ function bmSync() {
   }
   const count = n[bmState.which] || 0;
   const go = $('#bm-go');
+  // The browser extension that keeps the folder up to date (home network only; it only works there).
+  const ext = !!d.extension && !d.remote;
+  $('#bm-ext').hidden = !ext;
+  $('#bm-ext-how').hidden = !ext;
+  if (ext) $('#bm-ext-addr').textContent = location.origin;
   go.textContent = `Download bookmarks (${count})`;
   go.disabled = !count;
   go.title = count ? '' : 'Nothing to bookmark with this choice (see the note above)';

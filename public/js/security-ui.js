@@ -150,8 +150,11 @@ function securityBox(d) {
       const rows = secState.showAll ? secState.rows : secState.rows.slice(0, 40);
       for (const e of rows) {
         const tr = el('tr', SEC_BAD.has(e.type) ? 'bad' : (e.type === 'login_ok' ? 'good' : ''));
-        const from = [e.ip, e.remote && e.country && e.country !== 'XX' ? `(${e.country})` : (e.ip && !e.remote ? '(home network)' : '')].filter(Boolean).join(' ');
-        tr.append(el('td', null, new Date(e.t).toLocaleString()), el('td', null, SEC_LABELS[e.type] || e.type), el('td', null, from), el('td', null, e.detail || ''));
+        const where = e.remote && e.country && e.country !== 'XX' ? `(${e.country})` : (e.ip && !e.remote ? '(home network)' : '');
+        const from = el('td');
+        if (e.ip) from.append(ipLink(e.ip));
+        if (where) from.append(e.ip ? ` ${where}` : where);
+        tr.append(el('td', null, new Date(e.t).toLocaleString()), el('td', null, SEC_LABELS[e.type] || e.type), from, el('td', null, e.detail || ''));
         tbl.append(tr);
       }
       wrap.append(tbl); box.append(wrap);

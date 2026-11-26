@@ -235,6 +235,7 @@ A dashboard of who has been reaching the page, kept in a **flat file store in `/
 - Most opened apps, top countries, busiest addresses and browsers.
 - Most probed paths, and a per-app availability table with checks, missed checks and outages.
 - The most recent failed sign-ins and blocked requests, with time, address, country and reason.
+- **Click any address** (here, in busiest addresses, or in the Activity log) for a popup about it: who it is registered to — network name, owner, address range, country, registry, registration dates and the abuse contact, looked up through [RDAP](https://about.rdap.org/) (the modern WHOIS) via rdap.org — its reverse DNS name, and everything this server recorded from it (first and last seen, countries, what it did, which paths it scanned, its latest events). Buttons open the address on whois.com, AbuseIPDB, ipinfo.io, Shodan and Hurricane Electric's BGP toolkit in a new tab. Addresses on your own network are never looked up anywhere, and answers are kept for a day.
 - **Show numbers** turns the charts into a plain table, and **Download CSV** saves one row per day.
 
 **Getting there.** On your home network a **Visitors** button sits next to **Edit** in the header, so you can open the dashboard without going into Edit mode; it is also a panel inside Edit mode. The button never appears over the internet.
@@ -282,10 +283,12 @@ This needs more access than the rest of the app: starting and stopping container
 
 ### Browser bookmark sync (extension)
 
-The bookmarks file is a one-off copy. To have a bookmarks folder that **keeps itself up to date** — new containers added, renamed ones updated, removed ones deleted — install the small **Unraid Home Bookmarks** extension from the [`extension`](extension) folder of this repository. It works in Chrome, Edge, Brave and other Chromium browsers (a Firefox version is planned).
+The bookmarks file is a one-off copy. To have a bookmarks folder that **keeps itself up to date** — new containers added, renamed ones updated, removed ones deleted — install the small **Unraid Home Bookmarks** extension. It works in Chrome, Edge, Brave and other Chromium browsers (a Firefox version is planned).
 
-1. Get the repository onto your computer (clone it, or download it as a ZIP and unzip it).
-2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick the `extension` folder. Leave the folder where it is: the browser runs the extension from it.
+**[⬇ Download the extension (unraid-home-bookmarks.zip)](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip)** — always the newest version. Your homepage offers the same file: the **Bookmarks extension** link at the bottom of the page, or **Download extension** in the Bookmarks window (home network only). The source is the [`extension`](extension) folder of this repository.
+
+1. Unzip it somewhere it can stay (for example Documents). It makes a folder called `unraid-home-bookmarks`.
+2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick that folder. Leave the folder where it is: the browser runs the extension from it. To update, unzip a newer download over it and press the reload button on the extension's card.
 3. The extension's settings page opens from its toolbar button (**Settings**). Enter your homepage's address as you open it at home (for example `http://192.168.5.105:8484`), choose the folder name, where it goes (bookmarks bar or Other bookmarks), which addresses (home network, internet or both), group sub-folders and hidden apps, and how often to sync (every 15 minutes by default). **Save and sync** asks the browser to let the extension read from that one address, then syncs.
 
 How it behaves:
