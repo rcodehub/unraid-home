@@ -854,7 +854,7 @@ function cfBox(d) {
   const box = el('section', 'remote-box npm-box');
   box.append(el('h3', 'npm-title', 'Cloudflare'));
   if (!c.configured) {
-    box.append(el('p', 'hint', 'Not set up. Add CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID to this container and this panel can add the wildcard DNS record and tunnel rule for your Remote domain (see the README for the token permissions).'));
+    box.append(el('p', 'hint', 'Not set up. Add CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID to this container and this panel can add the wildcard DNS record and tunnel rule for your Remote domain (docs/internet-access.md in the project lists the token permissions).'));
     return box;
   }
   box.append(connLine('cloudflare', 'Connection'));

@@ -1,0 +1,78 @@
+# Reaching your apps from the internet
+
+The recommended way to reach the page (and your apps) from outside is a **Cloudflare Tunnel**: nothing is opened on your router, Cloudflare terminates https, and you can add Cloudflare Access (a login in front of everything) and country rules.
+
+```
+Browser ──https──▶ Cloudflare ──tunnel──▶ cloudflared ──http──▶ Nginx Proxy Manager (port 8080) ──▶ each app
+                  (DNS, TLS, Access,                            (one proxy host per app)
+                   WAF, country rules)
+```
+
+Server Home itself can be one of the apps behind this, and it decides what an internet visitor may see: the **remote view** (only apps with a Remote URL, no editing).
+
+## What you set up, in order
+
+1. **A tunnel.** In Cloudflare Zero Trust → Networks → Tunnels, create a tunnel and run cloudflared on the server (the Unraid "cloudflared" template works). Note the **tunnel ID** and your **account ID**.
+2. **Main domain on this app.** Set `REMOTE_DOMAIN=example.com` (or type it in Edit mode → *Remote domain*). Every container with a web UI now gets `https://<container-name>.example.com` as its Remote URL. Give a tile its own Remote URL, or type `-` to keep it off the internet.
+3. **A route for every hostname.** The simplest is one wildcard: a tunnel public hostname `*.example.com` → `http://<server-ip>:8080` (Nginx Proxy Manager's HTTP port, with no TLS and no forced https in NPM, because Cloudflare already ends TLS), plus a wildcard DNS record `*.example.com` CNAME to `<tunnel-id>.cfargotunnel.com` (proxied). The **Cloudflare helper** below can create both.
+4. **A proxy host per app in NPM**, forwarding `sonarr.example.com` → `http://<server-ip>:8989` and so on. The **Proxies page** (below) creates them all.
+5. **Cloudflare Access (strongly recommended).** Put a login in front of `*.example.com` (Zero Trust → Access → Applications → self-hosted, policy "allow" for your email/SSO). The helper can create this too. Note that it also gates apps with their own mobile clients (Plex, Home Assistant app, etc.); give those a bypass policy or leave them off the wildcard.
+6. **Tell the app it's behind Cloudflare.** Defaults already do: `TRUST_PROXY=true` reads the real visitor address and country from Cloudflare's headers, and `REMOTE_READ_ONLY=true` means editing only works from your LAN.
+
+## Cloudflare helper (Edit mode → Cloudflare)
+
+Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID` and the Remote domain. **Preview** shows what is missing; **Add** creates it:
+
+| Step | What is added |
+|---|---|
+| Access (only if `CLOUDFLARE_ACCESS_EMAILS` is set) | A self-hosted Access app for `*.example.com` with an allow policy for those emails |
+| Tunnel rule | Ingress rule `*.example.com` → `CLOUDFLARE_SERVICE` (default `http://<server>:8080`), inserted before your catch-all; all other rules untouched |
+| DNS | Proxied CNAME `*.example.com` → `<tunnel-id>.cfargotunnel.com` |
+
+It applies Access first, then the tunnel rule, then DNS, so nothing is exposed before it is protected. It **only adds**: an existing record, rule or Access app is never edited or deleted, and a conflicting one is reported as "differs" and left alone.
+
+**API token** (Cloudflare → My Profile → API Tokens → Create Custom Token): *Zone → DNS → Edit*, *Zone → Zone → Read* (for your zone), *Account → Cloudflare Tunnel → Edit*, and *Account → Access: Apps and Policies → Edit* only if you use the Access step. Limit it to your account and zone. The token is kept only in the container settings, never in `settings.json`.
+
+Limits and honesty notes:
+- Tunnel rules can only be changed through the API for tunnels **managed from the Cloudflare dashboard**, not tunnels driven by a local config file.
+- It was written against Cloudflare's documented v4 API and tested against a mock of it, **not a live account**. Use Preview first and check the result in the Cloudflare dashboard.
+- Every change is logged in the activity log (and can alert you).
+
+## Nginx Proxy Manager (the Proxies page)
+
+If you use [Nginx Proxy Manager](https://nginxproxymanager.com/) behind the tunnel, the app can create the proxy hosts for you instead of you adding each one by hand.
+
+1. In NPM, create a separate user (Users → Add User) with **Proxy Hosts: Manage** and everything else hidden, and **no two-factor login**. Don't reuse your admin account.
+2. On this container set `NPM_URL`, `NPM_USER` and `NPM_PASSWORD`. **`NPM_URL` is the NPM *admin* address** — the address you open NPM's own admin page on (its port 81 in the container, usually :7818 on Unraid) — not the 80/443 port it serves your proxied sites on — for example `http://192.168.5.105:7818`. Pointing it at the proxy port is the usual mistake; the connection check then reports HTTP 405. `NPM_FORWARD_HOST` is the address NPM should forward to (your Unraid IP); if blank it uses the host in `NPM_URL`.
+3. Open the page from your home network and click **Proxies** at the top (it appears once NPM is set up; Edit mode has a shortcut to it too). The page checks NPM as it opens and lists, for every app with a web UI and a Remote URL, the host name (e.g. `sonarr.example.com`), where it forwards (`http://192.168.5.105:8989`, the app's published port) and what NPM has for it. Missing ones for apps on your homepage are ticked; untick any you don't want, then **Create**.
+4. Each host is created like one you'd add by hand: Websockets on, Block Common Exploits on, and **no certificate and no forced HTTPS** (Cloudflare ends TLS; the tunnel reaches NPM over plain HTTP, so forcing HTTPS here would loop). Set `NPM_ACCESS_LIST_ID` to put an NPM access list on every new host.
+
+**Anything with a proxy host can be reached by anyone who guesses its address**, whether or not it's on your homepage. Hiding a tile doesn't remove its host, so the panel keeps listing hidden apps and flags any that still have one as **reachable**, at the top of the list. It also lists hosts under your main domain that no container uses any more (**no container**), for example one left behind by a container you deleted.
+
+- **Remove** deletes that proxy host from NPM, after you confirm. It's offered for the host that answers for an app's address, and for one under your main domain that no container uses. A host that answers for an app's address but sends the traffic somewhere else is listed under **Points elsewhere**: it's never changed automatically, and removing it asks a second time, saying what stops being reachable. Deleting a host removes every address it answers for, so the row says when it serves other names too. Removing an app's host also unticks its **Auto-create**, so the automatic-creation timer doesn't quietly put it back; **Create** or **Add all missing** still can.
+- **Add all missing** creates every missing host for apps on your homepage, and **Remove all** deletes every host in the list (including ones that point elsewhere). Both ask first and name the addresses. Remove all leaves your automatic-creation setting as it is and unticks Auto-create for each app whose host it removed.
+- **Auto-create**, on each app's row, decides whether automatic creation may make that app's host. Unticked, the timer skips it, but **Create** and **Add all missing** still can.
+- **Rename** gives an app another name in its address: `npm.example.com` instead of `nginxproxymanager.example.com`. Type the new name (letters, numbers and dashes) and Save; a blank name, or **Use <container name>**, goes back to the container's own name. If the app already has a proxy host, ticking *Rename its proxy host in Nginx Proxy Manager too* (on by default) changes that host's address in NPM straight away — only the address, nothing else about the host. Unticked, the old host is left as it is and listed as having no container, ready to remove, and the new address shows as missing until you create it. A name another app or another NPM host already uses is refused. Tiles, bookmarks, the internet view and automatic creation all use the new address. Rename only covers addresses made from the main domain; one you typed into a tile's Remote URL, or set with a label, is changed there. If the host has an SSL certificate, it was issued for the old name, so request a new one in NPM afterwards; and if Cloudflare has a route per name rather than one wildcard, add one for the new name.
+- **No proxy** is stricter: a host is never created for that app, automatically, by **Create** or by **Add all missing**. **Allow proxy** undoes it, and so does creating one for it by hand.
+- **Automatic creation** (off by default; switch it on, pick its scope and interval right on the Proxies page, or in Settings → Nginx Proxy Manager) creates hosts on a timer, every `NPM_SYNC_MINUTES` (default 10). Choose whether it covers **only containers added from now on** (the default: anything already on the server is left for you to decide) or **every app with a web page**, which creates all the missing ones straight away and fills in any that go missing later. Either way it skips hidden apps, apps set to no proxy and apps with Auto-create unticked, and it never removes anything. Changes apply without a restart.
+
+Only containers are synced; custom links aren't. The NPM password is stored in `/config/options.json` (0600) and never sent to the browser, and the panel only works from your LAN (not through the tunnel). The NPM user needs **Proxy Hosts: Manage**, which includes deleting.
+
+Remember each hostname still needs the tunnel route (a wildcard `*.example.com` route to NPM's HTTP port covers them all) and, ideally, a Cloudflare Access policy. `dev/mock-npm.js` is a fake NPM for trying this out without touching the real one.
+
+## The internet view
+
+1. Point the tunnel at `http://unraid-home:8080` (or the server IP and your port). Leave `TRUST_PROXY` at its default so the real visitor address and country are read from Cloudflare's headers.
+2. **Put Cloudflare Access in front too** (Zero Trust → Access → Applications, allow only your email/SSO). The built-in login is a second layer, not a replacement.
+3. **Remote URLs** — Edit a tile and fill in **Remote URL** (e.g. `https://sonarr.example.com`). Over the internet the page shows **only tiles that have a Remote URL**, linking to that address; on your LAN everything works as before and uses the normal link. The remote view never receives container images, hidden tiles or settings, and only someone signed in with the password ever gets LAN addresses (see *Home-network links* below). Containers can also set it with the label `homepage.remote-url`. Each remote hostname needs its own tunnel route, and should have its own Access policy.
+   **Automatic Remote URLs** — instead of filling each one in, set your main domain: the `REMOTE_DOMAIN` variable, or the **Remote domain** box at the bottom of Edit mode (the page's setting wins over the variable). Every container with a web UI then gets `https://<container-name>.<domain>` (e.g. `https://sonarr.example.com`) unless you give it its own Remote URL or a `homepage.remote-url` label. Type `-` in a tile's Remote URL box to keep that tile off the remote view. Containers with no web UI (databases and the like) and custom links are never auto-exposed. `REMOTE_URL_TEMPLATE` changes the pattern (default `https://{name}.{domain}`). You still need a tunnel route (and ideally an Access policy) for each hostname; a wildcard route such as `*.example.com` covers them all.
+
+   **Only apps that really answer** — with Nginx Proxy Manager set up, an automatic address only appears on the remote view when NPM has a proxy host for it (forwarding to the app's address and port, or to its container name the usual Unraid way), so internet visitors don't get tiles that lead nowhere (or a list of everything you run). An address you typed into a tile yourself, or set with a label, always shows, since it may be served by something other than NPM. The page reads NPM's host list at most once a minute, and again straight after any change on the Proxies page; if NPM can't be reached it keeps using the last list it saw. `REMOTE_ONLY_PROXIED=false` turns this off.
+
+   **Home-network links** — signed in with the password over the internet, a **Links: Internet / Home network** switch appears at the top. *Home network* lists your apps by their LAN addresses, including ones that aren't shared to the internet, for when you opened the internet address but are actually at home. The server can't see your LAN address through the tunnel, so it compares your public address with its own (looked up from Cloudflare every 30 minutes) and starts on *Home network* when they match; your own choice is remembered per browser. A match is only a hint — providers that share one address between many customers would match too — so it never counts as being on your home network: no Edit, no Settings, and the login is still required. LAN addresses come from `HOST_IP`, or the address you last opened the homepage by at home. Nobody who isn't signed in ever gets them, and `REMOTE_LAN_LINKS=false` turns the switch off.
+4. **Remote edits are off** (`REMOTE_READ_ONLY=true`, the default): editing, theme changes and password changes only work from your home network. The dark-mode button still works everywhere.
+5. **Geo filtering** — `GEO_ALLOW=US,CA` lets only those countries in; or `GEO_BLOCK=CN,RU` refuses those. Country comes from Cloudflare's `CF-IPCountry` header (the app has no IP database of its own), which is only trusted when it arrives from a private address, so it can't be forged from the internet. Traffic from your LAN is never geo-filtered. Unknown country is `XX`, Tor is `T1`; with an allow-list, unknown is refused. Cloudflare's own WAF country rules do the same job before traffic reaches your server, so use whichever you prefer (or both).
+
+## Country and host filtering
+
+`GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
