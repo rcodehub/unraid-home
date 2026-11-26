@@ -38,7 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="Unraid Home Bookmarks browser extension ${VERSION} (Chrome, Edge, Brave). Unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. See the README's Browser bookmark sync section. Built from ${GITHUB_SHA::7}."
+          NOTES="Unraid Home Bookmarks browser extension ${VERSION} (Chrome, Edge, Brave). Unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. See Bookmarks extension in the README. Built from ${GITHUB_SHA::7}."
           if gh release view bookmarks-extension >/dev/null 2>&1; then
             gh release upload bookmarks-extension unraid-home-bookmarks.zip --clobber
             gh release edit bookmarks-extension --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false
