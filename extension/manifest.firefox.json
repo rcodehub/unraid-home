@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Unraid Home Bookmarks",
   "short_name": "Unraid Bookmarks",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Keeps a bookmarks folder in step with the apps on your Unraid Home page, while you are on your home network.",
   "browser_specific_settings": {
     "gecko": {
@@ -10,6 +10,9 @@
       "strict_min_version": "140.0",
       "data_collection_permissions": { "required": ["none"] }
     }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
   },
   "permissions": ["bookmarks", "storage", "alarms"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],

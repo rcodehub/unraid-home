@@ -6,6 +6,10 @@
  * your home network) and makes one bookmarks folder match it: adds what is new, renames and re-points what
  * changed, moves things into order and removes what is gone. It only ever touches that one folder.
  *
+ * Firefox: its Manifest V3 extensions upgrade every http:// request to https:// unless told otherwise, which
+ * breaks a homepage on a plain http:// home-network address. manifest.firefox.json turns that off with its own
+ * content_security_policy (the same as Firefox's default, minus upgrade-insecure-requests).
+ *
  * Safety:
  *   - If the homepage can't be reached (you're away from home, the server is off) nothing changes.
  *   - If the homepage lists no apps at all, nothing changes either, so a hiccup never empties the folder.
@@ -58,8 +62,9 @@ async function fetchList(s) {
   let r;
   try {
     r = await fetch(`${base}/api/bookmarks`, { credentials: 'include', cache: 'no-store', signal: ctl.signal, headers: { Accept: 'application/json' } });
-  } catch {
-    throw new SyncError('Couldn\'t reach your homepage. Away from home, or is the server off? Nothing was changed.', 'away');
+  } catch (e) {
+    const why = e && e.name === 'AbortError' ? 'it didn\'t answer within 10 seconds' : 'no connection';
+    throw new SyncError(`Couldn't reach your homepage at ${base} (${why}). Away from home, or is the server off? Nothing was changed.`, 'away');
   } finally {
     clearTimeout(timer);
   }

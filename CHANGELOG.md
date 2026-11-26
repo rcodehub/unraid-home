@@ -301,3 +301,8 @@ Added
 
 Changed
 - Extension 1.1.0: it asks for permission to read from your server's host name or address on any port, since Firefox can't grant a single port; Save works from a click or Enter, which Firefox requires for the permission question; the place is labelled for Firefox's Bookmarks Toolbar too.
+
+## 1.15.1 — 2026-11-26
+
+Fixed
+- **Firefox extension couldn't reach the homepage** ("Couldn't reach your homepage" on every sync). Firefox's Manifest V3 extensions quietly upgrade every `http://` request to `https://`, which a homepage on a plain home-network address doesn't answer. The Firefox manifest now turns that upgrade off (extension 1.1.1). The message also names the address it tried and whether it timed out.

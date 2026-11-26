@@ -991,6 +991,8 @@ test('version and the bookmarks extension download on the home network', async (
   assert.deepEqual(fm.background.scripts, ['sync.js', 'background.js']);
   assert.equal(fm.browser_specific_settings.gecko.id, 'unraid-home-bookmarks@rcodehub');
   assert.equal(fm.version, cm.version); // the two stay in step
+  // Firefox would otherwise turn every http:// request into https://, and a home-network homepage is http.
+  assert.ok(fm.content_security_policy && !/upgrade-insecure-requests/.test(fm.content_security_policy.extension_pages));
 });
 
 test('address details: registry record, reverse DNS and what the history saw, home network only', async () => {
