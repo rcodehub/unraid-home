@@ -45,9 +45,24 @@ By default it only reads the Docker API (`GET /containers/json`) and cannot chan
 
 ## Install on Unraid
 
-### 1. Get an image
+### From Community Applications (easiest)
 
-**Option A: GitHub (recommended).** Push this folder to a GitHub repository. The workflow in `.github/workflows/build.yml` runs the tests and builds `ghcr.io/<your-username>/unraid-home:latest` on every push to `main` (it also publishes `:<commit>` tags, and `:1.0.0` / `:1.0` when you push a tag like `v1.0.0`). In the repository's *Packages* settings make the package **public** (or log Unraid into ghcr.io). Updates then work from the Docker tab like any other app.
+Unraid-Home is available in **Unraid's Community Applications**:
+
+1. Open the **Apps** tab on your Unraid server and search for **Unraid-Home**.
+2. Click **Install**. The template is filled in already, with the image `ghcr.io/rcodehub/unraid-home:latest`.
+3. Check the port (default **8484**) and the folder mappings (see [Folder mappings](#folder-mappings) below), then **Apply**.
+4. Open `http://<server-ip>:8484`. Everything else is set on the homepage's **Settings** page.
+
+Updates then show up on the **Docker** tab like any other app.
+
+The steps below are only needed if you'd rather build the image yourself or add the container by hand.
+
+### Building it yourself (optional)
+
+#### 1. Get an image
+
+**Option A: GitHub.** Push this folder to a GitHub repository. The workflow in `.github/workflows/build.yml` runs the tests and builds `ghcr.io/<your-username>/unraid-home:latest` on every push to `main` (it also publishes `:<commit>` tags, and `:1.0.0` / `:1.0` when you push a tag like `v1.0.0`). In the repository's *Packages* settings make the package **public** (or log Unraid into ghcr.io). Updates then work from the Docker tab like any other app.
 
 **Option B: build on the server.** Copy the folder to e.g. `/mnt/user/appdata/unraid-home-src`, then in the Unraid terminal:
 
@@ -57,7 +72,7 @@ docker build -t unraid-home:latest /mnt/user/appdata/unraid-home-src
 
 Use `unraid-home:latest` as the Repository below. Unraid shows the update status as "not available" because there is no registry to check.
 
-### 2. Add the container
+#### 2. Add the container
 
 1. Edit `unraid/unraid-home.xml` and set `<Repository>` (and `<TemplateURL>` if you host the template yourself) to your image.
 2. Copy it to the flash drive as `/boot/config/plugins/dockerMan/templates-user/my-unraid-home.xml` (Unraid only lists user templates whose names start with `my-`).
@@ -73,8 +88,10 @@ docker run -d --name unraid-home --restart unless-stopped \
   -v /boot/config/plugins/dockerMan/templates-user:/templates:ro \
   -v /var/lib/docker/unraid-update-status.json:/unraid-update-status.json:ro \
   -v /mnt/user:/mnt/user:ro -v /mnt/cache:/mnt/cache:ro \
-  unraid-home:latest
+  ghcr.io/rcodehub/unraid-home:latest
 ```
+
+(Use `unraid-home:latest` instead if you built the image on the server.)
 
 Open `http://<server-ip>:8484`.
 
@@ -528,8 +545,8 @@ What lives where: **container variables** hold secrets and connections (above). 
 
 ## Updating and versions
 
-- **Image update:** push to GitHub, wait for the Actions run to turn green, then Docker tab → *Check for Updates* → *Update*. Your data is in `/config` and is untouched.
-- **Template changes do not reach existing containers.** Unraid keeps your saved copy of the template (`/boot/config/plugins/dockerMan/templates-user/`). New settings added by an update won't appear in the form; either add the variable by hand (*Add another Path, Port, Variable…*) or remove the saved template and add the container again from the GitHub template, then re-enter your values. Settings made on the page are never affected.
+- **Image update:** Docker tab → *Check for Updates* → *Update*. Your data is in `/config` and is untouched. (Building the image yourself: push to GitHub and wait for the Actions run to turn green first.)
+- **Template changes do not reach existing containers.** Unraid keeps your saved copy of the template (`/boot/config/plugins/dockerMan/templates-user/`). New settings added by an update won't appear in the form; either add the variable by hand (*Add another Path, Port, Variable…*) or remove the saved template and add the container again from Community Applications (or the GitHub template), then re-enter your values. Settings made on the page are never affected.
 - **Releases:** `git tag v1.0.0 && git push --tags` additionally publishes `:1.0.0` and `:1.0` images; pin to one of those if you don't want `latest`. Dependabot keeps the base image and workflow actions current.
 - `npm test` runs an end-to-end suite (no dependencies) against mock Docker, NPM, Cloudflare and mail servers; CI runs it before every image build.
 
