@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:26-alpine
 LABEL org.opencontainers.image.description="Self-populating homepage for Unraid. Written entirely by AI (Claude); do your own security due diligence before exposing it to the internet." \
       org.opencontainers.image.source="https://github.com/rcodehub/unraid-home"
 
