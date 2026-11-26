@@ -1,29 +1,64 @@
 # Changelog
 
-Changes are grouped by release date. Each heading names the last version published that day, and lists the versions it covers.
+Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.0.1 — 2026-10-18
+## 1.15.1 — 2026-11-26
 
-*Versions 1.0.0 and 1.0.1: the first stable release, then a security review of the whole codebase (a self-review, not an independent audit).*
+*Versions 1.12.0 to 1.15.1: a browser extension that keeps your bookmarks up to date, a security overview, and address lookups.*
 
 Added
-- Container auto-discovery with tiles, groups, pages (tabs), pinned tiles, uploaded icons, layouts (grid, list, row, compact, columns, free-form), hover summaries, a copy-link menu and search.
-- Ten themes with light/dark and a full custom theme editor; settings export/import; installable as an app.
-- Login with a salted scrypt password, lockout and throttling, optional authenticator sign-in with recovery codes, country and host filtering, and a reduced remote view for internet visitors.
-- Status dots (Remote URL uptime), unhealthy marks, update badges, a server stats strip and an activity log.
-- Alerts to ntfy, Gotify, Discord, a webhook or email, with selectable events.
-- Automatic Remote URLs from one main domain; Nginx Proxy Manager sync (create-only); a Cloudflare helper (wildcard DNS, tunnel rule, optional Access).
-- Optional start / stop / restart buttons on tiles (home network only, off by default: `DOCKER_CONTROLS=true`).
-- An end-to-end test suite, a CI test job, versioned image tags and Dependabot.
-- Docs on setting up a Docker socket proxy, with the exact calls this app makes and the variables to allow, and a note that write access to `/config` can turn the login off, so the appdata share must not be publicly writable.
+- **Bookmarks extension** (*Unraid Home Bookmarks*, extension 1.1.1) for **Chrome, Edge and Brave** (`.zip`) and **Firefox** (`.xpi`). It keeps a bookmarks folder in step with the homepage: new apps added, renamed or re-addressed ones updated, removed ones deleted, on a timer and when the browser starts. Same choices as the bookmarks file, plus where the folder goes. It only works on your home network; away from home, or if the homepage lists nothing, it leaves the folder alone, and it only ever touches its own folder, editing in place so the browser's own sync carries changes to your other devices. The Firefox version is unsigned: it installs for good in Firefox Developer Edition, Nightly or ESR (and LibreWolf, Waterfox) with `xpinstall.signatures.required` set to false, and temporarily in any Firefox from `about:debugging`.
+- **Extension downloads:** the extension is in the image. The page's *Bookmarks extension* link (at the bottom) gives the right file for your browser, and the Bookmarks window offers both with install steps. A GitHub workflow publishes both on the `bookmarks-extension` release, linked from the README. `GET /api/bookmarks` is the read-only list the extension reads (home network only).
+- **Security overview** at the top of the Visitors page: a checklist of how the page is protected (login, authenticator, home-only changes, lockout rules, sign-in timeouts, country filter, Cloudflare Access, Docker access, alerts and more), problems first, each saying where to change it; the addresses locked out right now, with **Unlock**; and for today, 7 or 30 days the wrong passwords, lockouts, blocked requests, scans, attacking addresses and countries, every sign-in from the internet (to check you recognise them) and the most active attackers.
+- **Recent activity** shows allowed access as well as blocked: *Blocked & failed* (now including scans), *Allowed* (page loads, sign-ins, sign-outs, apps opened) or *Everything*, optionally only from the internet, 50 at a time with **Load more** back through the whole recorded history.
+- **Address details:** click any address on the Visitors page or in the Activity log for who it is registered to (network, owner, range, country, registry, dates, abuse contact; RDAP via rdap.org), its reverse DNS, and everything the visitor history recorded from it. Links open it on whois.com, AbuseIPDB, ipinfo.io, Shodan and bgp.he.net. Home network only; your own network's addresses are never looked up; answers are cached for a day.
+- **Version number** at the bottom of the page (home network only), linking to this changelog.
 
-Fixed (security review)
-- `TRUST_PROXY=false` made tunnel and reverse-proxy traffic look like home-network traffic, which handed internet visitors edit rights, the stats strip and LAN addresses. Proxy headers now always mark a request as remote; only their *contents* depend on `TRUST_PROXY`, and a warning is logged at start when it is off.
-- Login lockouts and the request rate limit could be dodged by exhausting their lookup tables. The tables now evict old entries instead of stopping tracking new ones.
-- Lockouts count per IPv6 /64 as well as per address, so one allocated block can't supply a fresh address for every guess.
-- `/api/health` counts against the per-address rate limit (it is still reachable without a login).
-- `POST /api/import` requires `Content-Type: application/json`, like every other change.
-- An over-size upload stops the connection after the 413 instead of reading the rest of the body.
+Changed
+- The README is short again, with the details moved into guides in `docs/`, and it says the app is in Community Applications.
+
+Fixed
+- The Firefox extension couldn't reach a homepage on a plain `http://` address, because Firefox's Manifest V3 extensions upgrade every request to `https://`. Its manifest now turns that off, and the error names the address it tried and whether it timed out.
+
+## 1.11.0 — 2026-11-14
+
+Added
+- **Rename an app's address** on the Proxies page: `npm.example.com` instead of `nginxproxymanager.example.com`, without renaming the container. If the app already has a proxy host, NPM's host is renamed with it (only its address changes; untick that to leave the old host alone, listed as having no container). Names another app or another NPM host already uses are refused, and a blank name goes back to the container's name. Tiles, bookmarks, the internet view and automatic creation follow the new name. This is the one edit the page ever makes to an existing host, and only when you ask. Renames can be sent as alerts (*An app gets a new internet address*).
+
+## 1.10.2 — 2026-10-22
+
+*Versions 1.10.0 to 1.10.2.*
+
+Added
+- **Browser bookmarks:** a **Bookmarks** link beside the clock opens a small window that downloads every app as a bookmarks file Chrome, Edge, Firefox and Safari can import, inside one folder ("Server" unless you rename it). Choose home-network addresses, internet addresses (only apps really reachable from the internet) or both in two sub-folders, a sub-folder per group, and whether hidden apps are included. Each choice shows how many links it gives, and when one gives none the window says why and what to do. It works on the internet view too when signed in. Choices are remembered in your browser.
+
+Fixed
+- **Internet addresses could be left out even though they worked.** NPM hosts set up the usual Unraid way, forwarding to the container's name and internal port (`sonarr:8989`), were treated as pointing elsewhere, so the internet view hid those apps and the Proxies page listed them under *Points elsewhere*. A host for an app's address now counts as working wherever it forwards, and one forwarding to the app's container name shows *In place*.
+- Right after creating or removing a proxy host, the internet view could use NPM's old host list for up to a minute; it now waits briefly for the fresh one.
+
+## 1.9.2 — 2026-10-20
+
+*Versions 1.6.2 to 1.9.2: full control of Nginx Proxy Manager proxy hosts from the dashboard, and a smarter internet view.*
+
+Added
+- **A Proxies page**, opened from a button at the top (home network, once Nginx Proxy Manager is set up). It checks NPM as it opens and lists every app's address, where it forwards and what NPM has, with filters: *Needs attention* (hosts that keep a hidden or "no proxy" app reachable, or that belong to no container), *Missing*, *In place*, *No proxy*, *Points elsewhere* and *Duplicate address*. It opens on *Needs attention* when there is something there.
+- **Remove** deletes a proxy host from NPM after a confirmation, for a host that answers for an app's address or one under your main domain that no container uses. A host that sends the traffic somewhere else is never changed automatically, and removing it asks a second time, saying what stops being reachable. A row says when its host also answers for other addresses.
+- **Add all missing** and **Remove all**, both asking first and naming every address. Add all skips hidden and no-proxy apps; Remove all includes hosts that point elsewhere.
+- **No proxy** per app: nothing ever creates a host for it, not even Add all. **Allow proxy** undoes it.
+- **Auto-create** per app: untick it and automatic creation never makes that app's host, while Create and Add all still can. Removing a host unticks it, so the timer can't put the host back. Kept as `"autoProxy": false` in `settings.json`.
+- Hidden apps are listed too, and one that still has a proxy host (so is still reachable from the internet) is flagged *reachable*. Hosts under your main domain that no container uses are listed as *no container*.
+- `NPM_AUTO_SCOPE`: automatic creation covers **only containers added from now on** (default) or **every app with a web page**. Automatic creation (still off by default), its scope and its interval can be changed right on the Proxies page and apply without a restart.
+- **Check again** refreshes the connection line too, shows a *Last checked* time with what it found, and pops up the same summary. It always asks NPM directly and never creates anything.
+- A *Proxy hosts are removed* alert event.
+- **The internet view only shows apps that really answer.** With NPM set up, an address made from the main domain only appears to internet visitors when NPM has a proxy host for it; an address typed in by hand (or set by a label) always appears. NPM's host list is read at most once a minute and straight after any change on the Proxies page, and kept if NPM can't be reached. `REMOTE_ONLY_PROXIED` (on by default) turns it off.
+- **Home-network links on the internet view.** Signed in over the internet, a *Links: Internet / Home network* switch lists your apps by their LAN addresses, including ones with no proxy host. It starts there when your public address matches the server's, remembers your choice per browser, and grants nothing else (no Edit, no Settings). Tiles on the internet view show the address they open. Nobody who isn't signed in ever receives a LAN address. `REMOTE_LAN_LINKS` (on by default) turns it off.
+
+Changed
+- Proxies, Settings and Visitors can be switched between directly from the header; the open page's button reads *Apps* to go back. Edit mode keeps a short card that opens the Proxies page.
+
+Fixed
+- Typing in a box on the Settings page lost focus after every letter; typing now only updates what depends on it.
+- The template's icon and the Unraid tile's icon pointed at the `master` branch of Unraid-CA-Apps while the template points at `main`. Both use `main`.
 
 ## 1.6.1 — 2026-10-19
 
@@ -60,60 +95,25 @@ Fixed
 - Someone not signed in asking for a file inside a folder (like `/js/app.js`) was caught in a redirect loop; the redirect now climbs out of the folder (`../login`) and still works behind a proxy under a sub-path.
 - A long value on a template-only setting wraps instead of running off the page on a phone.
 
-## 1.9.2 — 2026-10-20
+## 1.0.1 — 2026-10-18
 
-*Versions 1.6.2 to 1.9.2: full control of Nginx Proxy Manager proxy hosts from the dashboard, and a smarter internet view.*
-
-Added
-- **A Proxies page**, opened from a button at the top (home network, once Nginx Proxy Manager is set up). It checks NPM as it opens and lists every app's address, where it forwards and what NPM has, with filters: *Needs attention* (hosts that keep a hidden or "no proxy" app reachable, or that belong to no container), *Missing*, *In place*, *No proxy*, *Points elsewhere* and *Duplicate address*. It opens on *Needs attention* when there is something there.
-- **Remove** deletes a proxy host from NPM after a confirmation, for a host that answers for an app's address or one under your main domain that no container uses. A host that sends the traffic somewhere else is never changed automatically, and removing it asks a second time, saying what stops being reachable. A row says when its host also answers for other addresses.
-- **Add all missing** and **Remove all**, both asking first and naming every address. Add all skips hidden and no-proxy apps; Remove all includes hosts that point elsewhere.
-- **No proxy** per app: nothing ever creates a host for it, not even Add all. **Allow proxy** undoes it.
-- **Auto-create** per app: untick it and automatic creation never makes that app's host, while Create and Add all still can. Removing a host unticks it, so the timer can't put the host back. Kept as `"autoProxy": false` in `settings.json`.
-- Hidden apps are listed too, and one that still has a proxy host (so is still reachable from the internet) is flagged *reachable*. Hosts under your main domain that no container uses are listed as *no container*.
-- `NPM_AUTO_SCOPE`: automatic creation covers **only containers added from now on** (default) or **every app with a web page**. Automatic creation (still off by default), its scope and its interval can be changed right on the Proxies page and apply without a restart.
-- **Check again** refreshes the connection line too, shows a *Last checked* time with what it found, and pops up the same summary. It always asks NPM directly and never creates anything.
-- A *Proxy hosts are removed* alert event.
-- **The internet view only shows apps that really answer.** With NPM set up, an address made from the main domain only appears to internet visitors when NPM has a proxy host for it; an address typed in by hand (or set by a label) always appears. NPM's host list is read at most once a minute and straight after any change on the Proxies page, and kept if NPM can't be reached. `REMOTE_ONLY_PROXIED` (on by default) turns it off.
-- **Home-network links on the internet view.** Signed in over the internet, a *Links: Internet / Home network* switch lists your apps by their LAN addresses, including ones with no proxy host. It starts there when your public address matches the server's, remembers your choice per browser, and grants nothing else (no Edit, no Settings). Tiles on the internet view show the address they open. Nobody who isn't signed in ever receives a LAN address. `REMOTE_LAN_LINKS` (on by default) turns it off.
-
-Changed
-- Proxies, Settings and Visitors can be switched between directly from the header; the open page's button reads *Apps* to go back. Edit mode keeps a short card that opens the Proxies page.
-
-Fixed
-- Typing in a box on the Settings page lost focus after every letter; typing now only updates what depends on it.
-- The template's icon and the Unraid tile's icon pointed at the `master` branch of Unraid-CA-Apps while the template points at `main`. Both use `main`.
-
-## 1.10.2 — 2026-10-22
-
-*Versions 1.10.0 to 1.10.2.*
+*Versions 1.0.0 and 1.0.1: the first stable release, then a security review of the whole codebase (a self-review, not an independent audit).*
 
 Added
-- **Browser bookmarks:** a **Bookmarks** link beside the clock opens a small window that downloads every app as a bookmarks file Chrome, Edge, Firefox and Safari can import, inside one folder ("Server" unless you rename it). Choose home-network addresses, internet addresses (only apps really reachable from the internet) or both in two sub-folders, a sub-folder per group, and whether hidden apps are included. Each choice shows how many links it gives, and when one gives none the window says why and what to do. It works on the internet view too when signed in. Choices are remembered in your browser.
+- Container auto-discovery with tiles, groups, pages (tabs), pinned tiles, uploaded icons, layouts (grid, list, row, compact, columns, free-form), hover summaries, a copy-link menu and search.
+- Ten themes with light/dark and a full custom theme editor; settings export/import; installable as an app.
+- Login with a salted scrypt password, lockout and throttling, optional authenticator sign-in with recovery codes, country and host filtering, and a reduced remote view for internet visitors.
+- Status dots (Remote URL uptime), unhealthy marks, update badges, a server stats strip and an activity log.
+- Alerts to ntfy, Gotify, Discord, a webhook or email, with selectable events.
+- Automatic Remote URLs from one main domain; Nginx Proxy Manager sync (create-only); a Cloudflare helper (wildcard DNS, tunnel rule, optional Access).
+- Optional start / stop / restart buttons on tiles (home network only, off by default: `DOCKER_CONTROLS=true`).
+- An end-to-end test suite, a CI test job, versioned image tags and Dependabot.
+- Docs on setting up a Docker socket proxy, with the exact calls this app makes and the variables to allow, and a note that write access to `/config` can turn the login off, so the appdata share must not be publicly writable.
 
-Fixed
-- **Internet addresses could be left out even though they worked.** NPM hosts set up the usual Unraid way, forwarding to the container's name and internal port (`sonarr:8989`), were treated as pointing elsewhere, so the internet view hid those apps and the Proxies page listed them under *Points elsewhere*. A host for an app's address now counts as working wherever it forwards, and one forwarding to the app's container name shows *In place*.
-- Right after creating or removing a proxy host, the internet view could use NPM's old host list for up to a minute; it now waits briefly for the fresh one.
-
-## 1.11.0 — 2026-11-14
-
-Added
-- **Rename an app's address** on the Proxies page: `npm.example.com` instead of `nginxproxymanager.example.com`, without renaming the container. If the app already has a proxy host, NPM's host is renamed with it (only its address changes; untick that to leave the old host alone, listed as having no container). Names another app or another NPM host already uses are refused, and a blank name goes back to the container's name. Tiles, bookmarks, the internet view and automatic creation follow the new name. This is the one edit the page ever makes to an existing host, and only when you ask. Renames can be sent as alerts (*An app gets a new internet address*).
-
-## 1.15.1 — 2026-11-26
-
-*Versions 1.12.0 to 1.15.1: a browser extension that keeps your bookmarks up to date, a security overview, and address lookups.*
-
-Added
-- **Bookmarks extension** (*Unraid Home Bookmarks*, extension 1.1.1) for **Chrome, Edge and Brave** (`.zip`) and **Firefox** (`.xpi`). It keeps a bookmarks folder in step with the homepage: new apps added, renamed or re-addressed ones updated, removed ones deleted, on a timer and when the browser starts. Same choices as the bookmarks file, plus where the folder goes. It only works on your home network; away from home, or if the homepage lists nothing, it leaves the folder alone, and it only ever touches its own folder, editing in place so the browser's own sync carries changes to your other devices. The Firefox version is unsigned: it installs for good in Firefox Developer Edition, Nightly or ESR (and LibreWolf, Waterfox) with `xpinstall.signatures.required` set to false, and temporarily in any Firefox from `about:debugging`.
-- **Extension downloads:** the extension is in the image. The page's *Bookmarks extension* link (at the bottom) gives the right file for your browser, and the Bookmarks window offers both with install steps. A GitHub workflow publishes both on the `bookmarks-extension` release, linked from the README. `GET /api/bookmarks` is the read-only list the extension reads (home network only).
-- **Security overview** at the top of the Visitors page: a checklist of how the page is protected (login, authenticator, home-only changes, lockout rules, sign-in timeouts, country filter, Cloudflare Access, Docker access, alerts and more), problems first, each saying where to change it; the addresses locked out right now, with **Unlock**; and for today, 7 or 30 days the wrong passwords, lockouts, blocked requests, scans, attacking addresses and countries, every sign-in from the internet (to check you recognise them) and the most active attackers.
-- **Recent activity** shows allowed access as well as blocked: *Blocked & failed* (now including scans), *Allowed* (page loads, sign-ins, sign-outs, apps opened) or *Everything*, optionally only from the internet, 50 at a time with **Load more** back through the whole recorded history.
-- **Address details:** click any address on the Visitors page or in the Activity log for who it is registered to (network, owner, range, country, registry, dates, abuse contact; RDAP via rdap.org), its reverse DNS, and everything the visitor history recorded from it. Links open it on whois.com, AbuseIPDB, ipinfo.io, Shodan and bgp.he.net. Home network only; your own network's addresses are never looked up; answers are cached for a day.
-- **Version number** at the bottom of the page (home network only), linking to this changelog.
-
-Changed
-- The README is short again, with the details moved into guides in `docs/`, and it says the app is in Community Applications.
-
-Fixed
-- The Firefox extension couldn't reach a homepage on a plain `http://` address, because Firefox's Manifest V3 extensions upgrade every request to `https://`. Its manifest now turns that off, and the error names the address it tried and whether it timed out.
+Fixed (security review)
+- `TRUST_PROXY=false` made tunnel and reverse-proxy traffic look like home-network traffic, which handed internet visitors edit rights, the stats strip and LAN addresses. Proxy headers now always mark a request as remote; only their *contents* depend on `TRUST_PROXY`, and a warning is logged at start when it is off.
+- Login lockouts and the request rate limit could be dodged by exhausting their lookup tables. The tables now evict old entries instead of stopping tracking new ones.
+- Lockouts count per IPv6 /64 as well as per address, so one allocated block can't supply a fresh address for every guess.
+- `/api/health` counts against the per-address rate limit (it is still reachable without a login).
+- `POST /api/import` requires `Content-Type: application/json`, like every other change.
+- An over-size upload stops the connection after the 413 instead of reading the rest of the body.
