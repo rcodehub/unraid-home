@@ -89,9 +89,9 @@ const GROUPS = [
   {
     id: 'remote',
     title: 'Reaching apps from the internet',
-    help: 'The addresses your apps get from outside, and whether they are checked.',
+    help: 'The addresses your apps get from outside, and whether they are checked. If Cloudflare and Nginx Proxy Manager already get traffic to your apps, the main domain is all this page needs here.',
     options: [
-      { key: 'REMOTE_DOMAIN', prop: 'remoteDomain', label: 'Main domain', type: T.TEXT, def: '', placeholder: 'example.com', help: 'Every app with a web page then gets https://<container-name>.<domain> as its remote address, so you do not have to fill each one in. You can override any tile individually in Edit mode.' },
+      { key: 'REMOTE_DOMAIN', prop: 'remoteDomain', label: 'Main domain', type: T.TEXT, def: '', placeholder: 'example.com', help: 'Every app with a web page then gets https://<container-name>.<domain> as its remote address, so you do not have to fill each one in. If your proxy hosts already exist, use the domain they are under; where a name differs from the container\'s, rename it on the Proxies page or set the tile\'s address in Edit mode.' },
       { key: 'REMOTE_URL_TEMPLATE', prop: 'remoteTemplate', label: 'Pattern for those addresses', type: T.TEXT, def: 'https://{name}.{domain}', advanced: true, help: '{name} is the container name and {domain} is the main domain above.' },
       { key: 'REMOTE_ONLY_PROXIED', prop: 'remoteOnlyProxied', label: 'Internet view: only apps that have a proxy host', type: T.BOOL, def: true, help: 'On means that when Nginx Proxy Manager is set up, an app\'s automatic address (from the main domain) only shows to internet visitors (and in the bookmarks file) if NPM has a proxy host for it, so nobody sees tiles that lead nowhere. An address you typed into a tile yourself always shows. Off shows every app with an address. Has no effect without Nginx Proxy Manager.' },
       { key: 'REMOTE_LAN_LINKS', prop: 'remoteLanLinks', label: 'Internet view: offer home-network links', type: T.BOOL, def: true, help: 'When you are signed in with the password over the internet, adds a Links: Internet / Home network switch at the top. Home network shows your apps with their LAN addresses, including ones that have no proxy host, for when you opened the internet address but are actually at home. It picks Home network by itself when your public address matches the server\'s. Never shown to anyone not signed in, and it never gives the internet view Edit or Settings.' },
@@ -124,7 +124,7 @@ const GROUPS = [
   {
     id: 'npm',
     title: 'Nginx Proxy Manager',
-    help: 'Optional. Lets this page create and remove the proxy hosts for your apps instead of you doing it in NPM by hand. The hosts themselves are managed on the Proxies page (the Proxies button at the top).',
+    help: 'Optional. Lets this page see, create, rename and remove the proxy hosts for your apps instead of you doing it in NPM by hand, and hide apps without one from the internet view. It works the same whether or not Cloudflare was set up through this page. The hosts themselves are managed on the Proxies page (the Proxies button at the top).',
     options: [
       { key: 'NPM_URL', prop: 'npmUrl', label: 'NPM admin address', type: T.TEXT, def: '', placeholder: 'http://192.168.5.105:7818', help: 'The address you open NPM\'s own admin page on — its port 81 inside the container, usually published as :7818. This is NOT the 80/443 port NPM serves your proxied sites on, and not a domain that goes back through the proxy; those give an "HTTP 405" error.' },
       { key: 'NPM_USER', prop: 'npmUser', label: 'NPM user', type: T.TEXT, def: '', placeholder: 'homepage@example.com', help: 'Make a separate NPM user with only Proxy Hosts: Manage and no two-factor login. Do not reuse your admin account.' },
@@ -140,14 +140,14 @@ const GROUPS = [
   {
     id: 'cloudflare',
     title: 'Cloudflare',
-    help: 'Optional. Lets this page add the wildcard DNS record and tunnel rule for your domain, and shows whether your tunnel is healthy.',
+    help: 'Optional, and not needed if your Cloudflare tunnel already works. Fill this in only to see your tunnel\'s health under Connections (a token with Cloudflare Tunnel: Read is enough), or to let this page add a wildcard DNS record, a tunnel route and an Access login for a new setup.',
     options: [
-      { key: 'CLOUDFLARE_API_TOKEN', prop: 'cfToken', label: 'API token', type: T.SECRET, def: '', help: 'Needs Zone: DNS edit, Account: Cloudflare Tunnel edit, and Account: Access apps edit if you want it to create an Access login.' },
+      { key: 'CLOUDFLARE_API_TOKEN', prop: 'cfToken', label: 'API token', type: T.SECRET, def: '', help: 'For the tunnel-health line only: Account → Cloudflare Tunnel → Read. For the setup helper: Zone → DNS → Edit, Zone → Zone → Read, Account → Cloudflare Tunnel → Edit, and Account → Access: Apps and Policies → Edit if you want it to create an Access login.' },
       { key: 'CLOUDFLARE_ACCOUNT_ID', prop: 'cfAccount', label: 'Account ID', type: T.TEXT, def: '', help: 'On the right of your Cloudflare dashboard home page.' },
       { key: 'CLOUDFLARE_TUNNEL_ID', prop: 'cfTunnel', label: 'Tunnel ID', type: T.TEXT, def: '', help: 'Zero Trust, Networks, Tunnels — the long id of the tunnel that reaches this server.' },
-      { key: 'CLOUDFLARE_ZONE_ID', prop: 'cfZone', label: 'Zone ID', type: T.TEXT, def: '', advanced: true, help: 'Normally left blank: it is looked up from your main domain.' },
-      { key: 'CLOUDFLARE_SERVICE', prop: 'cfService', label: 'Tunnel sends traffic to', type: T.TEXT, def: '', placeholder: 'http://192.168.5.105:8080', advanced: true, help: 'Where the tunnel rule points, usually your proxy\'s plain HTTP port. Blank uses your server address on port 8080.' },
-      { key: 'CLOUDFLARE_ACCESS_EMAILS', prop: 'cfAccessEmails', label: 'Access login allows these emails', type: T.TEXT, def: '', advanced: true, help: 'Comma-separated. Fill this in and the Cloudflare panel can also create an Access application so your apps ask for a Cloudflare login before anyone reaches them. Blank skips Access.' },
+      { key: 'CLOUDFLARE_ZONE_ID', prop: 'cfZone', label: 'Zone ID', type: T.TEXT, def: '', advanced: true, help: 'Setup helper only. Normally left blank: it is looked up from your main domain.' },
+      { key: 'CLOUDFLARE_SERVICE', prop: 'cfService', label: 'Tunnel sends traffic to', type: T.TEXT, def: '', placeholder: 'http://192.168.5.105:8080', advanced: true, help: 'Setup helper only. Where the tunnel route it adds points, usually your proxy\'s plain HTTP port. Blank uses your server address on port 8080.' },
+      { key: 'CLOUDFLARE_ACCESS_EMAILS', prop: 'cfAccessEmails', label: 'Access login allows these emails', type: T.TEXT, def: '', advanced: true, help: 'Setup helper only. Comma-separated. Fill this in and the Cloudflare panel can also create an Access application so your apps ask for a Cloudflare login before anyone reaches them. Blank skips Access.' },
     ],
   },
   {

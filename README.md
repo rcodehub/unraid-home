@@ -11,7 +11,7 @@ A self-populating homepage for your [Unraid](https://unraid.net) server. It find
 - **Keeps an eye on things.** Status dots, *Update available* badges, server stats, and alerts by ntfy, Gotify, Discord, webhook or email.
 - **Safe to open to the internet.** A login (with optional authenticator app), lockouts, country filters, and a reduced view for visitors from outside.
 - **Sees who's knocking.** A security checklist, who's locked out, who signed in from outside, and a history of every visit, sign-in and blocked request; click any address to see who it belongs to.
-- **Internet access made easy (optional).** Creates and manages your Nginx Proxy Manager proxy hosts and Cloudflare tunnel records for you.
+- **Internet access made easy (optional).** Manages your Nginx Proxy Manager proxy hosts for you, and can set up the Cloudflare side of a new tunnel.
 - **Bookmarks.** Download your apps as a bookmarks file, or let the browser extension keep a bookmarks folder up to date.
 
 One small Node.js process, no database and no dependencies; everything it stores lives in one folder, `/config`.
@@ -45,7 +45,10 @@ Then enter your homepage's address in the extension's **Settings**. [Step by ste
 
 ## Reaching your apps from outside
 
-The recommended setup is a **Cloudflare Tunnel** in front of **Nginx Proxy Manager**: nothing is opened on your router, and each app gets an address like `https://sonarr.example.com`. Set your domain on the Settings page and the app can create the proxy hosts and Cloudflare records for you. Put **Cloudflare Access** in front as well; the built-in login is a second layer, not a replacement.
+The recommended setup is a **Cloudflare Tunnel** in front of **Nginx Proxy Manager**: nothing is opened on your router, and each app gets an address like `https://sonarr.example.com`. Put **Cloudflare Access** in front as well; the built-in login is a second layer, not a replacement.
+
+- **Already have a working tunnel?** Just set your **main domain** on the Settings page, and add your Nginx Proxy Manager login if you want the Proxies page. None of the Cloudflare settings are needed.
+- **Starting from scratch?** The app can also add the Cloudflare tunnel route and DNS record for you.
 
 Step by step: **[Reaching your apps from the internet](docs/internet-access.md)**.
 
@@ -64,7 +67,7 @@ Step by step: **[Reaching your apps from the internet](docs/internet-access.md)*
 | [Using the homepage](docs/using.md) | How apps are found, editing tiles and groups, themes, labels, pages, bookmarks and the extension, container controls |
 | [Settings](docs/settings.md) | How the Settings page works and every setting with its default |
 | [Status, alerts and visitor history](docs/monitoring.md) | Status dots, update badges, stats, alerts and email, the Visitors panel, address details |
-| [Reaching your apps from the internet](docs/internet-access.md) | Cloudflare Tunnel, the Cloudflare helper, the Proxies page (Nginx Proxy Manager), the internet view |
+| [Reaching your apps from the internet](docs/internet-access.md) | What's needed if you already have a tunnel, setting one up from scratch, the Proxies page (Nginx Proxy Manager), the internet view |
 | [Security](docs/security.md) | Login, sessions, lockouts, two-factor, the Docker socket proxy, hardening |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and fixes |
 | [Developing and publishing](docs/development.md) | Running it on a PC, project layout, tests, Docker Hub |

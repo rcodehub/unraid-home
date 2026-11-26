@@ -5,7 +5,7 @@
 - **Unraid** with Docker enabled (any recent 6.x or 7.x). It also runs on any Docker host, but update badges and the Unraid-template features assume Unraid.
 - **Access to the Docker socket** (`/var/run/docker.sock`, mounted read-only) or a socket proxy via `DOCKER_HOST`.
 - A **GitHub account** if you build the image with the included workflow (recommended), or any machine with Docker to build it by hand.
-- For internet access (all optional): a **domain on Cloudflare**, a **Cloudflare Tunnel** (cloudflared) and, if you want automatic proxy hosts, **Nginx Proxy Manager**.
+- For internet access (all optional): a **domain on Cloudflare**, a **Cloudflare Tunnel** (cloudflared) and, if you want automatic proxy hosts, **Nginx Proxy Manager**. If these already work, the app only needs your domain (and NPM's login for the Proxies page); see [What's needed if you already have a tunnel](internet-access.md#already-have-a-tunnel-or-another-way-in).
 - A browser from the last few years. Installing as an app and the service worker need https (your tunnel domain provides it).
 
 ## From Community Applications (easiest)

@@ -10,7 +10,30 @@ Browser ──https──▶ Cloudflare ──tunnel──▶ cloudflared ──
 
 Server Home itself can be one of the apps behind this, and it decides what an internet visitor may see: the **remote view** (only apps with a Remote URL, no editing).
 
-## What you set up, in order
+**Nothing here is required.** The homepage works without any of it, and it doesn't need Cloudflare to be set up through this app: it only needs to know your domain.
+
+## Already have a tunnel (or another way in)?
+
+If Cloudflare (or anything else) already gets internet traffic to Nginx Proxy Manager and your apps open from outside, **skip the step-by-step below and the Cloudflare helper**. This is all that matters:
+
+| Setting | Needed? |
+|---|---|
+| **Main domain** (Settings → Reaching apps from the internet) | **Yes**, if you want internet addresses. Use the domain your NPM hosts are under. Each app gets `https://<container-name>.<domain>`; where your names differ, use **Rename** on the Proxies page or type the address on the tile. |
+| **Nginx Proxy Manager** address, user and password (Settings → Nginx Proxy Manager) | Only for the **Proxies page** (seeing, creating, renaming and removing proxy hosts) and for hiding apps without a host from the internet view. See [the Proxies page](#nginx-proxy-manager-the-proxies-page) below. |
+| *Forward traffic to* (NPM) | Only if NPM should forward to an address other than the one in NPM's admin address. |
+| **Cloudflare** API token, account ID, tunnel ID | **No.** Fill them in only if you want the tunnel's health shown under Connections (a token with just *Account → Cloudflare Tunnel → Read* is enough) or want the helper to add something. |
+| *Tunnel sends traffic to*, *Zone ID*, *Access login allows these emails* | **No.** They are only used by the Cloudflare helper. |
+| *Believe the address headers from my proxy* (`TRUST_PROXY`) | Leave it **on** (the default): it is how the real visitor address and country get through the tunnel and NPM. |
+| Country filter | Optional. It uses the country Cloudflare adds to each request, so it works with any Cloudflare-fronted setup. |
+
+Two things to check once, because the Proxies page creates NPM hosts the same way every time:
+
+1. **New names need a route.** With one wildcard route (`*.example.com` to NPM, plus a wildcard DNS record), every host the Proxies page creates works straight away. If your tunnel has one public hostname per app instead, add a route for each new name in Cloudflare (the app shows the host as *In place*, but the address won't open from outside until then), or add a wildcard route once.
+2. **The tunnel should reach NPM's HTTP port.** Hosts the app creates are plain HTTP with no certificate, because Cloudflare already handles HTTPS. If your tunnel sends traffic to NPM's HTTPS port, NPM won't answer for those hosts.
+
+Cloudflare Access in front of your apps is still worth having if you don't use it yet; you can set it up in Cloudflare's dashboard (Zero Trust → Access → Applications) without this app.
+
+## Setting it up from scratch
 
 1. **A tunnel.** In Cloudflare Zero Trust → Networks → Tunnels, create a tunnel and run cloudflared on the server (the Unraid "cloudflared" template works). Note the **tunnel ID** and your **account ID**.
 2. **Main domain on this app.** Set `REMOTE_DOMAIN=example.com` (or type it in Edit mode → *Remote domain*). Every container with a web UI now gets `https://<container-name>.example.com` as its Remote URL. Give a tile its own Remote URL, or type `-` to keep it off the internet.
@@ -19,9 +42,9 @@ Server Home itself can be one of the apps behind this, and it decides what an in
 5. **Cloudflare Access (strongly recommended).** Put a login in front of `*.example.com` (Zero Trust → Access → Applications → self-hosted, policy "allow" for your email/SSO). The helper can create this too. Note that it also gates apps with their own mobile clients (Plex, Home Assistant app, etc.); give those a bypass policy or leave them off the wildcard.
 6. **Tell the app it's behind Cloudflare.** Defaults already do: `TRUST_PROXY=true` reads the real visitor address and country from Cloudflare's headers, and `REMOTE_READ_ONLY=true` means editing only works from your LAN.
 
-## Cloudflare helper (Edit mode → Cloudflare)
+## Cloudflare helper (optional, for new setups)
 
-Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID` and the Remote domain. **Preview** shows what is missing; **Add** creates it:
+**You don't need this if your tunnel already works.** It is a shortcut for the Cloudflare side of a new setup, in Edit mode → Cloudflare. Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID` and the Remote domain. **Preview** shows what is missing; **Add** creates it:
 
 | Step | What is added |
 |---|---|
@@ -31,7 +54,7 @@ Set `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_TUNNEL_ID` and 
 
 It applies Access first, then the tunnel rule, then DNS, so nothing is exposed before it is protected. It **only adds**: an existing record, rule or Access app is never edited or deleted, and a conflicting one is reported as "differs" and left alone.
 
-**API token** (Cloudflare → My Profile → API Tokens → Create Custom Token): *Zone → DNS → Edit*, *Zone → Zone → Read* (for your zone), *Account → Cloudflare Tunnel → Edit*, and *Account → Access: Apps and Policies → Edit* only if you use the Access step. Limit it to your account and zone. The token is kept only in the container settings, never in `settings.json`.
+**API token** (Cloudflare → My Profile → API Tokens → Create Custom Token): *Zone → DNS → Edit*, *Zone → Zone → Read* (for your zone), *Account → Cloudflare Tunnel → Edit*, and *Account → Access: Apps and Policies → Edit* only if you use the Access step. Limit it to your account and zone. **Only want the tunnel's health under Connections?** *Account → Cloudflare Tunnel → Read* is all that needs. The token is kept only in `/config/options.json`, never in `settings.json`, and never sent to the browser.
 
 Limits and honesty notes:
 - Tunnel rules can only be changed through the API for tunnels **managed from the Cloudflare dashboard**, not tunnels driven by a local config file.

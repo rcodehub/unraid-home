@@ -857,12 +857,12 @@ function cfBox(d) {
   const box = el('section', 'remote-box npm-box');
   box.append(el('h3', 'npm-title', 'Cloudflare'));
   if (!c.configured) {
-    box.append(el('p', 'hint', 'Not set up. Add CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_TUNNEL_ID to this container and this panel can add the wildcard DNS record and tunnel rule for your Remote domain (docs/internet-access.md in the project lists the token permissions).'));
+    box.append(el('p', 'hint', 'Optional, and not needed if your Cloudflare tunnel already works. For a new setup, fill in the Cloudflare settings (Settings → Cloudflare) and this panel can add the wildcard DNS record, the tunnel route and an Access login for your Remote domain. With a working tunnel, those settings are only worth filling in to see the tunnel\'s health.'));
     return box;
   }
   box.append(connLine('cloudflare', 'Connection'));
   if (!c.domain) { box.append(el('p', 'hint', 'Set the Remote domain above first; that is the domain this panel sets up.')); return box; }
-  box.append(el('p', 'hint', `Sets up *.${c.domain} once: a wildcard DNS record, a tunnel rule to ${c.service}${c.access ? ', and a Cloudflare Access login' : ''}. It only adds what is missing and never edits or deletes anything.`));
+  box.append(el('p', 'hint', `Sets up *.${c.domain} once: a wildcard DNS record, a tunnel route to ${c.service}${c.access ? ', and a Cloudflare Access login' : ''}. It only adds what is missing and never edits or deletes anything. If your tunnel already works, there's nothing you need to do here: Preview only shows what it would add, and nothing changes until you press Add.`));
   const bar = el('div', 'npm-bar');
   const prev = el('button', 'btn', cfState.busy ? 'Working…' : (cfState.plan ? 'Refresh preview' : 'Preview'));
   prev.type = 'button'; prev.disabled = cfState.busy;

@@ -55,7 +55,7 @@ Writes are buffered, so a burst of traffic is a handful of disk writes rather th
 
 ## Connection status
 
-If Nginx Proxy Manager or the Cloudflare helper is set up, a **Connections** panel at the top of the Visitors page (and a line in each of their own Edit-mode panels) says whether this container can actually reach them right now:
+If Nginx Proxy Manager or the Cloudflare settings are filled in, a **Connections** panel at the top of the Visitors page (and a line in each of their own Edit-mode panels) says whether this container can actually reach them right now:
 
 - **Nginx Proxy Manager** — signs in with `NPM_USER` / `NPM_PASSWORD` and counts your proxy hosts. "Signed in to http://192.168.5.105:7818 · 14 proxy hosts" means the address, the login and the user's permissions are all right. A failure names which of those went wrong.
 - **Cloudflare** — looks up `CLOUDFLARE_TUNNEL_ID` with your API token. "Tunnel “home” is healthy, 4 connections" means the token works, the account and tunnel ids match, and cloudflared is connected. The chip turns red if the tunnel is `degraded`, `down` or `inactive`, which is usually cloudflared being stopped on the server.

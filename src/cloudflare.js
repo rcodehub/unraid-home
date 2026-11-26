@@ -7,7 +7,8 @@
  *
  * It only ever ADDS what is missing. Existing records, rules and apps are never edited or deleted, and the
  * tunnel's other ingress rules and its catch-all stay exactly as they are. Everything is previewed first.
- * Credentials come from environment variables only. Use an API token limited to what is listed in the README.
+ * Not needed when a tunnel already works: then the settings are only worth filling in for the tunnel-health line
+ * (a token with Cloudflare Tunnel: Read is enough for that). Use an API token limited to what docs/internet-access.md lists.
  *
  * Note: this follows Cloudflare's documented v4 API but has not been run against a live account by the author.
  */

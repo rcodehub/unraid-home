@@ -2,9 +2,9 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.15.1 — 2026-11-26
+## 1.15.2 — 2026-11-26
 
-*Versions 1.12.0 to 1.15.1: a browser extension that keeps your bookmarks up to date, a security overview, and address lookups.*
+*Versions 1.12.0 to 1.15.2: a browser extension that keeps your bookmarks up to date, a security overview, and address lookups.*
 
 Added
 - **Bookmarks extension** (*Unraid Home Bookmarks*, extension 1.1.1) for **Chrome, Edge and Brave** (`.zip`) and **Firefox** (`.xpi`). It keeps a bookmarks folder in step with the homepage: new apps added, renamed or re-addressed ones updated, removed ones deleted, on a timer and when the browser starts. Same choices as the bookmarks file, plus where the folder goes. It only works on your home network; away from home, or if the homepage lists nothing, it leaves the folder alone, and it only ever touches its own folder, editing in place so the browser's own sync carries changes to your other devices. The Firefox version is unsigned: it installs for good in Firefox Developer Edition, Nightly or ESR (and LibreWolf, Waterfox) with `xpinstall.signatures.required` set to false, and temporarily in any Firefox from `about:debugging`.
@@ -16,6 +16,7 @@ Added
 
 Changed
 - The README is short again, with the details moved into guides in `docs/`, and it says the app is in Community Applications.
+- **Clearer about what's needed when Cloudflare already works.** The internet guide starts with what matters if a tunnel and Nginx Proxy Manager already get traffic to your apps (the main domain, and NPM's login for the Proxies page; none of the Cloudflare settings), and two things to check once. The Cloudflare settings, the Cloudflare panel and the README say they are optional and only for a new setup or the tunnel-health line, which needs just a *Cloudflare Tunnel: Read* token.
 
 Fixed
 - The Firefox extension couldn't reach a homepage on a plain `http://` address, because Firefox's Manifest V3 extensions upgrade every request to `https://`. Its manifest now turns that off, and the error names the address it tried and whether it timed out.

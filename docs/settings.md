@@ -89,10 +89,10 @@ Almost every option is set on the **Settings page** (above), which is where to c
 | `NPM_AUTO_SYNC` / `NPM_SYNC_MINUTES` | `false` / `10` | Create proxy hosts automatically, checking every so many minutes |
 | `NPM_AUTO_SCOPE` | `new` | What automatic creation covers: `new` (only containers added after it's turned on) or `all` (every app with a web page, filling in missing ones) |
 | `NPM_INSECURE_TLS` | `false` | Accept a self-signed certificate on an https `NPM_URL` |
-| **Cloudflare** | | |
-| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_TUNNEL_ID` | *(blank)* | Enables the Cloudflare helper |
-| `CLOUDFLARE_ZONE_ID` | *(looked up)* | Zone, if the lookup by domain doesn't suit you |
-| `CLOUDFLARE_SERVICE` | `http://<server>:8080` | Where the tunnel rule sends traffic (NPM's HTTP port) |
-| `CLOUDFLARE_ACCESS_EMAILS` | *(blank)* | Emails allowed through the Access login (blank = skip Access) |
+| **Cloudflare** (optional, not needed if your tunnel already works) | | |
+| `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID` / `CLOUDFLARE_TUNNEL_ID` | *(blank)* | Enables the Cloudflare helper and the tunnel-health line under Connections (for health only, a token with *Cloudflare Tunnel: Read* is enough) |
+| `CLOUDFLARE_ZONE_ID` | *(looked up)* | Helper only: the zone, if the lookup by domain doesn't suit you |
+| `CLOUDFLARE_SERVICE` | `http://<server>:8080` | Helper only: where the tunnel rule it adds sends traffic (NPM's HTTP port) |
+| `CLOUDFLARE_ACCESS_EMAILS` | *(blank)* | Helper only: emails allowed through the Access login it creates (blank = skip Access) |
 
 What lives where: **container variables** hold secrets and connections (above). **`/config/settings.json`** holds everything you arrange on the page (tiles, groups, pages, themes, layouts, Remote domain, chosen alert events). **`/config`** also holds `auth.json` (password hash), `session.key`, `totp.json`, `events.jsonl`, `backgrounds/` and `icons/`. Back up `/config` (Unraid's appdata backup does this).
