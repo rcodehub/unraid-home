@@ -148,7 +148,15 @@ function bmSync() {
   const ext = !!d.extension && !d.remote;
   $('#bm-ext').hidden = !ext;
   $('#bm-ext-how').hidden = !ext;
-  if (ext) $('#bm-ext-addr').textContent = location.origin;
+  if (ext) {
+    $('#bm-ext-addr').textContent = location.origin;
+    // The download for this browser first and highlighted; the other stays available.
+    const firefox = /firefox|librewolf|waterfox/i.test(navigator.userAgent);
+    const mine = $(firefox ? '#bm-ext-firefox' : '#bm-ext-chrome');
+    const other = $(firefox ? '#bm-ext-chrome' : '#bm-ext-firefox');
+    mine.classList.add('primary'); other.classList.remove('primary');
+    mine.parentNode.prepend(mine);
+  }
   go.textContent = `Download bookmarks (${count})`;
   go.disabled = !count;
   go.title = count ? '' : 'Nothing to bookmark with this choice (see the note above)';

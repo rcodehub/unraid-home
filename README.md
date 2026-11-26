@@ -34,11 +34,14 @@ Updates show up on the Docker tab like any other app. To build the image yoursel
 
 ## Bookmarks extension
 
-The **Unraid Home Bookmarks** extension (Chrome, Edge, Brave) keeps a bookmarks folder of your apps up to date by itself while you're on your home network.
+The **Unraid Home Bookmarks** extension keeps a bookmarks folder of your apps up to date by itself while you're on your home network.
 
-**[⬇ Download the extension](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip)** — or use the *Bookmarks extension* link at the bottom of your homepage.
+**⬇ Download: [Chrome / Edge / Brave](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip) · [Firefox](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.xpi)** — or use the *Bookmarks extension* link at the bottom of your homepage.
 
-Unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Then enter your homepage's address in the extension's **Settings**. [More about the extension](docs/using.md#browser-bookmark-sync-extension).
+- **Chrome, Edge, Brave:** unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder.
+- **Firefox:** the extension isn't signed by Mozilla, so it installs in **Firefox Developer Edition, Nightly or ESR** (and LibreWolf or Waterfox) after setting `xpinstall.signatures.required` to `false` in `about:config`. Regular Firefox can load it temporarily from `about:debugging`.
+
+Then enter your homepage's address in the extension's **Settings**. [Step by step](docs/using.md#browser-bookmark-sync-extension).
 
 ## Reaching your apps from outside
 

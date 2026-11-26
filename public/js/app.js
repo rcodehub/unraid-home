@@ -283,9 +283,12 @@ function render() {
     foot.append(' · ', v);
   }
   if (!d.remote && d.extension) {
+    // The extension for this browser: Firefox gets the .xpi (which it offers to install), others the .zip.
+    const firefox = /firefox|librewolf|waterfox/i.test(navigator.userAgent);
     const x = el('a', null, 'Bookmarks extension');
-    x.href = 'downloads/unraid-home-bookmarks.zip'; x.download = '';
-    x.title = 'Download the browser extension that keeps a bookmarks folder of your apps up to date (Chrome, Edge, Brave). The Bookmarks window says how to install it.';
+    x.href = `downloads/unraid-home-bookmarks.${firefox ? 'xpi' : 'zip'}`;
+    if (!firefox) x.download = '';
+    x.title = `The browser extension that keeps a bookmarks folder of your apps up to date (${firefox ? 'Firefox' : 'Chrome, Edge, Brave'}). The Bookmarks window has both versions and says how to install them.`;
     foot.append(' · ', x);
   }
 }

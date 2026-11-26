@@ -1901,27 +1901,42 @@ function probed(req, ctx, p) {
 }
 
 /*
- * The Unraid Home Bookmarks browser extension (extension/ in the repository, copied into the image), as
- * one .zip that unpacks to the folder Chrome's "Load unpacked" wants. Built once, the first time it's asked
- * for. Same login rules as the page.
+ * The Unraid Home Bookmarks browser extension (extension/ in the repository, copied into the image), built
+ * once, the first time it's asked for. Same login rules as the page.
+ *   .zip  Chrome, Edge, Brave: one folder inside, the one "Load unpacked" wants (manifest.json)
+ *   .xpi  Firefox: the files at the top, with manifest.firefox.json as its manifest. Unsigned, so it installs
+ *         in Firefox Developer Edition, Nightly, ESR or unbranded builds with signing turned off, and in
+ *         browsers like LibreWolf; any Firefox can load it temporarily from about:debugging.
  */
 const EXTENSION_DIR = path.join(__dirname, '..', 'extension');
-const EXTENSION_ZIP = '/downloads/unraid-home-bookmarks.zip';
-let extensionZip = null;
+const EXTENSION_FILES = {
+  '/downloads/unraid-home-bookmarks.zip': {
+    type: 'application/zip', name: 'unraid-home-bookmarks.zip',
+    build: () => zipDirectory(EXTENSION_DIR, 'unraid-home-bookmarks', { exclude: ['manifest.firefox.json'] }),
+  },
+  '/downloads/unraid-home-bookmarks.xpi': {
+    // Served inline: Firefox then offers to install it straight away (after you allow this site to).
+    type: 'application/x-xpinstall', name: 'unraid-home-bookmarks.xpi', inline: true,
+    build: () => zipDirectory(EXTENSION_DIR, '', { exclude: ['manifest.json'], rename: { 'manifest.firefox.json': 'manifest.json' } }),
+  },
+};
+const extensionBuilt = {};
 function extensionAvailable() {
   try { return fs.statSync(path.join(EXTENSION_DIR, 'manifest.json')).isFile(); } catch { return false; }
 }
-function serveExtension(req, res) {
+function serveExtension(req, res, rawPath) {
   if (!extensionAvailable()) throw new HttpError(404, 'The bookmarks extension is not included in this build');
-  if (!extensionZip) extensionZip = zipDirectory(EXTENSION_DIR, 'unraid-home-bookmarks');
+  const f = EXTENSION_FILES[rawPath];
+  if (!extensionBuilt[rawPath]) extensionBuilt[rawPath] = f.build();
+  const body = extensionBuilt[rawPath];
   res.writeHead(200, {
-    'Content-Type': 'application/zip',
-    'Content-Disposition': 'attachment; filename="unraid-home-bookmarks.zip"',
-    'Content-Length': extensionZip.length,
+    'Content-Type': f.type,
+    'Content-Disposition': `${f.inline ? 'inline' : 'attachment'}; filename="${f.name}"`,
+    'Content-Length': body.length,
     'Cache-Control': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
   });
-  res.end(req.method === 'HEAD' ? undefined : extensionZip);
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 async function serveStatic(req, res, rawPath, ctx) {
@@ -1984,7 +1999,7 @@ const server = http.createServer({ maxHeaderSize: 16384 }, async (req, res) => {
     if (rawPath.startsWith('/api/')) await handleApi(req, res, rawPath, ctx);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/backgrounds/')) await serveBackground(req, res, rawPath);
     else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath.startsWith('/icons/')) await serveIcon(req, res, rawPath);
-    else if ((req.method === 'GET' || req.method === 'HEAD') && rawPath === EXTENSION_ZIP) serveExtension(req, res);
+    else if ((req.method === 'GET' || req.method === 'HEAD') && EXTENSION_FILES[rawPath]) serveExtension(req, res, rawPath);
     else if (req.method === 'GET' || req.method === 'HEAD') await serveStatic(req, res, rawPath, ctx);
     else throw new HttpError(405, 'Method not allowed');
   } catch (e) {

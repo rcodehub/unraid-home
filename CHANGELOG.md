@@ -293,3 +293,11 @@ Added
 Added
 - **Security overview** at the top of the Visitors page: a checklist of how the page is protected (login, authenticator, home-only changes, lockout rules, sign-in timeouts, country filter, Cloudflare Access, Docker access, alerts and more), problems first, each saying where to change it; the addresses locked out right now, with **Unlock**; and for today, 7 or 30 days the wrong passwords, lockouts, blocked requests, scans, attacking addresses and countries, every sign-in from the internet (to check you recognise them) and the most active attackers.
 - **Recent activity** now shows allowed access as well as blocked: *Blocked & failed*, *Allowed* (page loads, sign-ins, sign-outs, apps opened) or *Everything*, optionally only from the internet, 50 at a time with **Load more** back through the whole recorded history. Scans are included with the blocked events.
+
+## 1.15.0 — 2026-11-26
+
+Added
+- **Bookmarks extension for Firefox.** The same extension as a Firefox add-on (`.xpi`), tested in Firefox 162: syncing, renames, group moves, the folder's place, *both* addresses, leaving the folder alone when the homepage can't be reached, and the warning badge. It is unsigned, so it installs for good in Firefox Developer Edition, Nightly or ESR (and LibreWolf, Waterfox) with `xpinstall.signatures.required` set to false, and temporarily in any Firefox from `about:debugging`. The page's *Bookmarks extension* link gives the right file for your browser, and the Bookmarks window offers both with install steps. The release workflow publishes `unraid-home-bookmarks.xpi` next to the `.zip`.
+
+Changed
+- Extension 1.1.0: it asks for permission to read from your server's host name or address on any port, since Firefox can't grant a single port; Save works from a click or Enter, which Firefox requires for the permission question; the place is labelled for Firefox's Bookmarks Toolbar too.

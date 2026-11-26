@@ -44,17 +44,22 @@ function listFiles(dir, base = '') {
 
 /**
  * zipDirectory('/app/extension', 'unraid-home-bookmarks') -> Buffer of a .zip holding
- * unraid-home-bookmarks/<every file in the folder>.
+ * unraid-home-bookmarks/<every file in the folder>. A blank `top` puts the files at the root (a Firefox .xpi).
+ *   exclude  file names (relative to dir) to leave out
+ *   rename   { 'manifest.firefox.json': 'manifest.json' } — stored under another name
  */
-function zipDirectory(dir, top) {
+function zipDirectory(dir, top, { exclude = [], rename = {} } = {}) {
   const locals = [];
   const centrals = [];
   let offset = 0;
+  const skip = new Set(exclude);
   for (const rel of listFiles(dir)) {
+    if (skip.has(rel)) continue; // eslint-disable-line no-continue
     const full = path.join(dir, rel);
     const data = fs.readFileSync(full);
     const packed = zlib.deflateRawSync(data, { level: 9 });
-    const name = Buffer.from(`${top}/${rel}`, 'utf8');
+    const stored = rename[rel] || rel;
+    const name = Buffer.from(top ? `${top}/${stored}` : stored, 'utf8');
     const crc = crc32(data);
     const { time, date } = dosTime(fs.statSync(full).mtime);
 

@@ -39,7 +39,9 @@ function cleanUrl(raw) {
     return /^https?:$/.test(u.protocol) && u.hostname ? `${u.origin}${u.pathname.replace(/\/+$/, '')}` : '';
   } catch { return ''; }
 }
-const originPattern = (url) => `${new URL(url).origin}/*`;
+// The permission asked for: the homepage's host, any port. Firefox's match patterns can't name a port (and
+// Chrome treats a port-less pattern as every port), so this is the narrowest one both understand.
+const originPattern = (url) => { const u = new URL(url); return `${u.protocol}//${u.hostname}/*`; };
 
 class SyncError extends Error {
   constructor(message, kind) { super(message); this.kind = kind; } // kind: 'away' | 'setup' | 'error'

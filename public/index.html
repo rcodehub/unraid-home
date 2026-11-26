@@ -137,18 +137,31 @@
       <div class="bm-ext" id="bm-ext" hidden>
         <div class="bm-ext-text">
           <strong>Keep it up to date automatically</strong>
-          <span class="hint">The Unraid Home Bookmarks extension for Chrome, Edge or Brave keeps this folder in step with the page by itself while you're on your home network: new apps added, renamed ones updated, removed ones deleted.</span>
+          <span class="hint">The Unraid Home Bookmarks extension keeps this folder in step with the page by itself while you're on your home network: new apps added, renamed ones updated, removed ones deleted.</span>
         </div>
-        <a class="btn" id="bm-ext-get" href="downloads/unraid-home-bookmarks.zip" download>Download extension</a>
+        <div class="bm-ext-get">
+          <a class="btn" id="bm-ext-chrome" href="downloads/unraid-home-bookmarks.zip" download title="For Chrome, Edge, Brave, Vivaldi and other Chromium browsers">Chrome / Edge</a>
+          <a class="btn" id="bm-ext-firefox" href="downloads/unraid-home-bookmarks.xpi" title="For Firefox and Firefox-based browsers (unsigned)">Firefox</a>
+        </div>
       </div>
       <details class="bm-how" id="bm-ext-how" hidden>
         <summary>How to install the extension</summary>
+        <p class="bm-how-head">Chrome, Edge, Brave</p>
         <ol>
           <li>Unzip the download somewhere it can stay (for example Documents). It makes a folder called <code>unraid-home-bookmarks</code>.</li>
-          <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>), turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and choose that folder.</li>
-          <li>Click the extension's toolbar button, then <strong>Settings</strong>. Enter this page's address, <span id="bm-ext-addr"></span>, and press <strong>Save and sync</strong>, then <strong>Allow</strong>.</li>
+          <li>Open <code>chrome://extensions</code> (Edge: <code>edge://extensions</code>), turn on <strong>Developer mode</strong>, click <strong>Load unpacked</strong> and choose that folder. Leave the folder where it is: the browser runs the extension from it.</li>
         </ol>
-        <p class="hint">Leave the folder where it is: the browser runs the extension from it. To update the extension, unzip a new download over it and press the reload button on its card in the extensions page.</p>
+        <p class="bm-how-head">Firefox</p>
+        <ol>
+          <li>The extension isn't signed by Mozilla, so it installs for good in <strong>Firefox Developer Edition, Nightly or ESR</strong>, and in Firefox-based browsers that allow unsigned add-ons (LibreWolf, Waterfox). In those, open <code>about:config</code> and set <code>xpinstall.signatures.required</code> to <strong>false</strong>.</li>
+          <li>Click <strong>Firefox</strong> above, let this site ask to install, then <strong>Add</strong>. (Or save the file and use <code>about:addons</code> → ⚙ → <strong>Install Add-on From File</strong>.)</li>
+          <li>Regular Firefox can still try it: <code>about:debugging</code> → <strong>This Firefox</strong> → <strong>Load Temporary Add-on</strong> and pick the file. It's removed when Firefox closes.</li>
+        </ol>
+        <p class="bm-how-head">Then, in either</p>
+        <ol>
+          <li>Click the extension's toolbar button (in Firefox it may be under the puzzle-piece menu; pin it), then <strong>Settings</strong>. Enter this page's address, <span id="bm-ext-addr"></span>, press <strong>Save and sync</strong>, and <strong>Allow</strong>.</li>
+        </ol>
+        <p class="hint">To update: Chrome — unzip a new download over the folder and press reload on the extension's card; Firefox — install the new file over the old one.</p>
       </details>
       <div class="dialog-actions">
         <span class="spacer"></span>

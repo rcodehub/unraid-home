@@ -948,29 +948,49 @@ test('version and the bookmarks extension download on the home network', async (
   assert.ok(!away.version);
   assert.ok(!away.extension);
 
+  const zlib = require('node:zlib');
+  const unzip = (zip) => {
+    assert.equal(zip.readUInt32LE(0), 0x04034b50); // "PK\3\4"
+    const files = {};
+    let at = 0;
+    while (zip.readUInt32LE(at) === 0x04034b50) {
+      const size = zip.readUInt32LE(at + 18);
+      const nameLen = zip.readUInt16LE(at + 26);
+      const name = zip.toString('utf8', at + 30, at + 30 + nameLen);
+      const start = at + 30 + nameLen + zip.readUInt16LE(at + 28);
+      files[name] = zlib.inflateRawSync(zip.subarray(start, start + size));
+      at = start + size;
+    }
+    return files;
+  };
+  const src = [];
+  const walk = (dir, rel = '') => { for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(dir, p); else src.push(p); } };
+  walk(path.join(root, 'extension'));
+  const read = (f) => fs.readFileSync(path.join(root, 'extension', f));
+
+  // Chrome: one folder, with the Chrome manifest (a service worker) and not the Firefox one.
   const r = await fetch(`${base('open')}/downloads/unraid-home-bookmarks.zip`);
   assert.equal(r.status, 200);
   assert.equal(r.headers.get('content-type'), 'application/zip');
-  const zip = Buffer.from(await r.arrayBuffer());
-  assert.equal(zip.readUInt32LE(0), 0x04034b50); // "PK\3\4"
-  // Every file of extension/ is in it, under one folder, and unpacks to the same bytes.
-  const zlib = require('node:zlib');
-  const files = {};
-  let at = 0;
-  while (zip.readUInt32LE(at) === 0x04034b50) {
-    const size = zip.readUInt32LE(at + 18);
-    const nameLen = zip.readUInt16LE(at + 26);
-    const name = zip.toString('utf8', at + 30, at + 30 + nameLen);
-    const start = at + 30 + nameLen + zip.readUInt16LE(at + 28);
-    files[name] = zlib.inflateRawSync(zip.subarray(start, start + size));
-    at = start + size;
-  }
-  const want = [];
-  const walk = (dir, rel = '') => { for (const e of fs.readdirSync(path.join(dir, rel), { withFileTypes: true })) { const p = rel ? `${rel}/${e.name}` : e.name; if (e.isDirectory()) walk(dir, p); else want.push(p); } };
-  walk(path.join(root, 'extension'));
-  assert.ok(want.includes('manifest.json'));
-  for (const f of want) assert.ok(files[`unraid-home-bookmarks/${f}`]?.equals(fs.readFileSync(path.join(root, 'extension', f))), f);
-  assert.equal(JSON.parse(files['unraid-home-bookmarks/manifest.json']).manifest_version, 3);
+  const files = unzip(Buffer.from(await r.arrayBuffer()));
+  for (const f of src.filter((x) => x !== 'manifest.firefox.json')) assert.ok(files[`unraid-home-bookmarks/${f}`]?.equals(read(f)), f);
+  assert.equal(files['unraid-home-bookmarks/manifest.firefox.json'], undefined);
+  const cm = JSON.parse(files['unraid-home-bookmarks/manifest.json']);
+  assert.equal(cm.manifest_version, 3);
+  assert.equal(cm.background.service_worker, 'background.js');
+
+  // Firefox: the files at the top, manifest.firefox.json as the manifest (background scripts, a gecko id).
+  const x = await fetch(`${base('open')}/downloads/unraid-home-bookmarks.xpi`);
+  assert.equal(x.status, 200);
+  assert.equal(x.headers.get('content-type'), 'application/x-xpinstall');
+  assert.match(x.headers.get('content-disposition'), /^inline/);
+  const xf = unzip(Buffer.from(await x.arrayBuffer()));
+  for (const f of src.filter((n) => !n.startsWith('manifest'))) assert.ok(xf[f]?.equals(read(f)), f);
+  assert.ok(xf['manifest.json'].equals(read('manifest.firefox.json')));
+  const fm = JSON.parse(xf['manifest.json']);
+  assert.deepEqual(fm.background.scripts, ['sync.js', 'background.js']);
+  assert.equal(fm.browser_specific_settings.gecko.id, 'unraid-home-bookmarks@rcodehub');
+  assert.equal(fm.version, cm.version); // the two stay in step
 });
 
 test('address details: registry record, reverse DNS and what the history saw, home network only', async () => {

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "Unraid Home Bookmarks",
+  "short_name": "Unraid Bookmarks",
+  "version": "1.1.0",
+  "description": "Keeps a bookmarks folder in step with the apps on your Unraid Home page, while you are on your home network.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "unraid-home-bookmarks@rcodehub",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["bookmarks", "storage", "alarms"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": { "scripts": ["sync.js", "background.js"] },
+  "action": {
+    "default_title": "Unraid Home Bookmarks",
+    "default_popup": "popup.html",
+    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+  },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" }
+}

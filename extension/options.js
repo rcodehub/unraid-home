@@ -24,8 +24,12 @@ function showStatus(st) {
 
 function note(text, cls) { const n = $('#note'); n.textContent = text; n.className = cls || ''; }
 
-$('#form').addEventListener('submit', async (e) => {
-  e.preventDefault();
+/*
+ * Saving asks the browser for permission to read from the homepage. Browsers only show that prompt from
+ * inside a click or key press, and Firefox is strict about it, so the request is made first, before
+ * anything is awaited.
+ */
+async function save() {
   const url = cleanUrl($('#url').value);
   if (!url) { note('Enter the homepage\'s address, like http://192.168.5.105:8484', 'err'); $('#url').focus(); return; }
   // Must be asked for right here, in the click, or the browser refuses to show the prompt.
@@ -48,6 +52,10 @@ $('#form').addEventListener('submit', async (e) => {
   const st = await api.runtime.sendMessage({ type: 'sync' });
   note(st && st.ok ? 'Saved and synced.' : 'Saved.', st && st.ok ? 'saved' : '');
   if (st) showStatus(st);
-});
+}
+
+$('#save').addEventListener('click', () => { save(); });
+// Enter in a box saves too (it is a key press, so the permission prompt is allowed).
+$('#form').addEventListener('submit', (e) => { e.preventDefault(); save(); });
 
 fill();

@@ -107,13 +107,28 @@ This needs more access than the rest of the app: starting and stopping container
 
 ## Browser bookmark sync (extension)
 
-The bookmarks file is a one-off copy. To have a bookmarks folder that **keeps itself up to date** — new containers added, renamed ones updated, removed ones deleted — install the small **Unraid Home Bookmarks** extension. It works in Chrome, Edge, Brave and other Chromium browsers (a Firefox version is planned).
+The bookmarks file is a one-off copy. To have a bookmarks folder that **keeps itself up to date** — new containers added, renamed ones updated, removed ones deleted — install the small **Unraid Home Bookmarks** extension. It works in Chrome, Edge, Brave and other Chromium browsers, and in Firefox.
 
-**[⬇ Download the extension (unraid-home-bookmarks.zip)](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip)** — always the newest version. Your homepage offers the same file: the **Bookmarks extension** link at the bottom of the page, or **Download extension** in the Bookmarks window (home network only). The source is the [`extension`](../extension) folder of this repository.
+**⬇ Download: [Chrome / Edge / Brave (.zip)](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip) · [Firefox (.xpi)](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.xpi)** — always the newest version. Your homepage offers the same files: the **Bookmarks extension** link at the bottom of the page gives the one for the browser you're using, and the Bookmarks window has both (home network only). The source is the [`extension`](../extension) folder of this repository; `manifest.json` is Chrome's and `manifest.firefox.json` Firefox's, and everything else is shared.
+
+**Chrome, Edge, Brave**
 
 1. Unzip it somewhere it can stay (for example Documents). It makes a folder called `unraid-home-bookmarks`.
-2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick that folder. Leave the folder where it is: the browser runs the extension from it. To update, unzip a newer download over it and press the reload button on the extension's card.
-3. The extension's settings page opens from its toolbar button (**Settings**). Enter your homepage's address as you open it at home (for example `http://192.168.5.105:8484`), choose the folder name, where it goes (bookmarks bar or Other bookmarks), which addresses (home network, internet or both), group sub-folders and hidden apps, and how often to sync (every 15 minutes by default). **Save and sync** asks the browser to let the extension read from that one address, then syncs.
+2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick that folder. Leave the folder where it is: the browser runs the extension from it. To update, unzip a newer download over it and press the reload button on the extension's card. Chrome may occasionally remind you that a developer-mode extension is installed; that's expected for one that isn't from the Chrome Web Store.
+
+**Firefox**
+
+The Firefox version isn't signed by Mozilla. Regular Firefox only installs signed add-ons for good, so:
+
+1. Use **Firefox Developer Edition, Nightly or ESR**, or a Firefox-based browser that allows unsigned add-ons (LibreWolf, Waterfox). Open `about:config` and set `xpinstall.signatures.required` to `false`.
+2. On your homepage, click **Bookmarks extension** at the bottom (or **Firefox** in the Bookmarks window), let the site ask to install, then click **Add**. Or save the `.xpi` and use `about:addons` → ⚙ → **Install Add-on From File**. To update, install a newer file over it.
+3. **Regular Firefox** can still use it until it closes: `about:debugging` → **This Firefox** → **Load Temporary Add-on**, and pick the `.xpi`.
+
+Firefox may tuck the toolbar button into the puzzle-piece (Extensions) menu; pin it to keep it in view. It needs Firefox 140 or later.
+
+**Then, in either browser**
+
+1. The extension's settings page opens from its toolbar button (**Settings**). Enter your homepage's address as you open it at home (for example `http://192.168.5.105:8484`), choose the folder name, where it goes (bookmarks bar or Other bookmarks), which addresses (home network, internet or both), group sub-folders and hidden apps, and how often to sync (every 15 minutes by default). **Save and sync** asks the browser to let the extension read from your server (that host name or address, any port), then syncs. If Firefox doesn't show the question, allow it under `about:addons` → Unraid Home Bookmarks → **Permissions**.
 
 How it behaves:
 
@@ -123,4 +138,3 @@ How it behaves:
 - If you turned on the home-network login (`REQUIRE_LOGIN_LAN`), sign in to the homepage once in that browser; the extension uses that sign-in.
 - The toolbar button shows the last result, **Sync now**, **Settings** and **Open homepage**; a red **!** means it needs attention (address not set, permission not given, or the homepage asked for a login).
 
-Developer mode in Chrome may occasionally remind you that an unpacked extension is installed; that's expected for an extension that isn't from the Chrome Web Store.
