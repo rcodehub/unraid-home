@@ -274,3 +274,9 @@ Fixed
 
 Added
 - **Rename an app's address** on the Proxies page: `npm.example.com` instead of `nginxproxymanager.example.com`, without renaming the container. If the app already has a proxy host, Nginx Proxy Manager's host is renamed with it (only its address changes; untick that to leave the old host alone, listed as having no container). Names another app or another NPM host already uses are refused, and a blank name goes back to the container's name. Tiles, bookmarks, the internet view and automatic creation follow the new name. This is the one edit the page ever makes to an existing host, and only when you ask for it. Renames can be sent as alerts (*An app gets a new internet address*).
+
+## 1.12.0 — 2026-11-26
+
+Added
+- **Browser bookmark sync.** A new browser extension, *Unraid Home Bookmarks* (`extension/` in the repository; Chrome, Edge, Brave), keeps a bookmarks folder in step with the homepage: new apps are added, renamed or re-addressed ones updated, removed ones deleted, on a timer and when the browser starts. Same choices as the bookmarks file (folder name, home/internet/both, group sub-folders, hidden apps) plus where the folder goes. It only works on your home network; away from home, or if the homepage lists nothing, it leaves the folder alone. It only ever touches its own folder, and edits in place so the browser's own sync carries changes to other devices.
+- `GET /api/bookmarks`: the read-only list the extension reads (home network only; each app's home-network address with the server's address filled in, and its internet address when it really works).

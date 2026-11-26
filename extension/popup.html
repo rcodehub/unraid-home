@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Unraid Home Bookmarks</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="popup">
+  <h1><img src="icons/icon-32.png" alt="">Unraid Home Bookmarks</h1>
+  <div id="status" class="status"><p id="message">…</p><p id="when" class="muted"></p></div>
+  <div class="row">
+    <button id="sync" class="btn primary" type="button">Sync now</button>
+    <button id="settings" class="btn" type="button">Settings</button>
+    <button id="home" class="btn" type="button" hidden>Open homepage</button>
+  </div>
+  <script src="sync.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

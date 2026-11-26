@@ -1055,6 +1055,31 @@ async function handleApi(req, res, rawPath, ctx) {
     return send(res, 200, await buildPayload(ctx));
   }
 
+  /*
+   * GET /api/bookmarks — every app and link with its home-network and internet address, for the
+   * Unraid Home Bookmarks browser extension (extension/ in the repo), which keeps a bookmarks folder in step
+   * with it. Home network only, and read-only. It follows the same login rules as the page: open on your
+   * home network unless the home-network login is on, in which case sign in to the page in that browser.
+   *   home      the address the tile opens, with the server's address filled in (HOST_IP, or the address
+   *             this was asked on, exactly as the page does)
+   *   internet  the internet address, only when it really works (with NPM: it has a proxy host)
+   */
+  if (rawPath === '/api/bookmarks' && m === 'GET') {
+    if (ctx.remote) throw new HttpError(403, 'Bookmark sync only works on your home network');
+    rememberLanHost(req.headers.host);
+    const d = await buildPayload(ctx);
+    const asked = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '').replace(/^(?![a-z0-9.-]+$|[0-9a-f:.]+$).*$/, '');
+    let host = d.hostIp || asked;
+    if (host.includes(':') && !host.startsWith('[')) host = `[${host}]`; // IPv6
+    const http = (u) => (/^https?:\/\/\S+$/i.test(u || '') ? u : '');
+    const items = [...d.apps, ...d.links].map((i) => ({
+      id: i.id, name: i.name || i.id, group: i.group || 'Apps', hidden: !!i.hidden,
+      home: http(String(i.url || '').replace(/\[HOST\]/gi, host)),
+      internet: i.internet ? http(i.remoteUrl) : '',
+    })).filter((i) => i.home || i.internet);
+    return send(res, 200, { title: d.title, groups: d.groups, items, error: d.error || null, at: new Date().toISOString() });
+  }
+
   // GET /api/activity — recent sign-ins, lockouts, alerts-worthy events (your home network only)
   if (rawPath === '/api/activity' && m === 'GET') {
     if (!ctx.canEdit) throw new HttpError(403, 'The activity log is only shown from your home network');

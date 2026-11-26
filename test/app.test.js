@@ -904,3 +904,35 @@ test('email alerts speak SMTP (login, recipients, body)', async () => {
   const mail = seen.find((l) => l.includes('Subject: Hello'));
   assert.ok(Buffer.from(mail.split('\r\n\r\n')[1].replace(/\r\n/g, ''), 'base64').toString().includes('Body line'));
 });
+
+test('bookmark sync list: home network only, addresses filled in, same login rules as the page', async () => {
+  const c = client(base('open'));
+  const r = await c('GET', '/api/bookmarks');
+  assert.equal(r.status, 200);
+  assert.ok(Array.isArray(r.json.items) && r.json.items.length > 0);
+  assert.ok(Array.isArray(r.json.groups));
+  const sonarr = r.json.items.find((i) => i.id === 'sonarr');
+  // The server's address is filled in, like the page does for tiles: HOST_IP if set (an earlier test sets
+  // one on this server), otherwise the address the list was asked on.
+  const hostIp = (await c('GET', '/api/home')).json.hostIp;
+  assert.match(sonarr.home, new RegExp(`^http://${(hostIp || '127.0.0.1').replace(/\./g, '\\.')}:\\d+/`));
+  assert.ok(!r.text.includes('[HOST]'));
+  for (const i of r.json.items) {
+    assert.ok(i.home || i.internet);
+    for (const u of [i.home, i.internet]) if (u) assert.match(u, /^https?:\/\//);
+    assert.equal(typeof i.hidden, 'boolean');
+  }
+  // A bad Host header can't end up in the addresses.
+  const bad = await c('GET', '/api/bookmarks', undefined, { Host: 'evil"><x' });
+  if (bad.status === 200) assert.ok(!bad.text.includes('evil'));
+  // Over the internet (through a proxy or tunnel): refused.
+  const away = await c('GET', '/api/bookmarks', undefined, { 'X-Forwarded-For': '203.0.113.9' });
+  assert.equal(away.status, 403);
+  // Home-network login on: needs the sign-in, like the page.
+  const a = client(base('auth'));
+  assert.equal((await a('GET', '/api/bookmarks')).status, 401);
+  assert.equal((await a('POST', '/api/login', { password: PW })).status, 200);
+  const ok = await a('GET', '/api/bookmarks');
+  assert.equal(ok.status, 200);
+  assert.ok(ok.json.items.length > 0);
+});

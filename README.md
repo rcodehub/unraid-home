@@ -277,8 +277,26 @@ This needs more access than the rest of the app: starting and stopping container
 - **Pin** (the star in Edit mode) puts a tile in a Pinned row on every page.
 - **Upload an icon** in the tile editor (PNG, JPEG, WebP, GIF up to 512 KB; stored in `/config/icons`).
 - **Backup**: Export / Import settings in Edit mode (a `settings.json.bak` is made before an import). Passwords, 2FA and uploaded images live in `/config`; back that folder up (Unraid's appdata backup does).
-- **Browser bookmarks**: the **Bookmarks** link beside the clock opens a small window that downloads every app as a bookmarks file that Chrome, Edge, Firefox and Safari can import, all inside one folder ("Server" unless you rename it). Choose home-network addresses, internet addresses (only apps really reachable from the internet), or both in two sub-folders; a sub-folder per group; and whether hidden apps are included. It works on the internet view too when you are signed in. Importing again adds a second copy, so delete the old folder first.
+- **Browser bookmarks**: the **Bookmarks** link beside the clock opens a small window that downloads every app as a bookmarks file that Chrome, Edge, Firefox and Safari can import, all inside one folder ("Server" unless you rename it). Choose home-network addresses, internet addresses (only apps really reachable from the internet), or both in two sub-folders; a sub-folder per group; and whether hidden apps are included. It works on the internet view too when you are signed in. Importing again adds a second copy, so delete the old folder first. To keep the folder up to date by itself instead, use the browser extension ([Browser bookmark sync](#browser-bookmark-sync-extension)).
 - **Install as an app**: over https (your tunnel domain) your browser offers "Install" / "Add to Home screen". Nothing is cached offline.
+
+### Browser bookmark sync (extension)
+
+The bookmarks file is a one-off copy. To have a bookmarks folder that **keeps itself up to date** — new containers added, renamed ones updated, removed ones deleted — install the small **Unraid Home Bookmarks** extension from the [`extension`](extension) folder of this repository. It works in Chrome, Edge, Brave and other Chromium browsers (a Firefox version is planned).
+
+1. Get the repository onto your computer (clone it, or download it as a ZIP and unzip it).
+2. Open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**, click **Load unpacked**, and pick the `extension` folder. Leave the folder where it is: the browser runs the extension from it.
+3. The extension's settings page opens from its toolbar button (**Settings**). Enter your homepage's address as you open it at home (for example `http://192.168.5.105:8484`), choose the folder name, where it goes (bookmarks bar or Other bookmarks), which addresses (home network, internet or both), group sub-folders and hidden apps, and how often to sync (every 15 minutes by default). **Save and sync** asks the browser to let the extension read from that one address, then syncs.
+
+How it behaves:
+
+- It reads `GET /api/bookmarks` from your homepage, which only answers on your home network (and is read-only). **Away from home it simply can't reach it, and nothing changes.** It also leaves the folder alone if the homepage lists nothing at all, so a hiccup never empties it.
+- **It owns that one folder**: anything you add inside it is removed at the next sync. It never touches any other bookmark. If a folder with that name already exists there (say you imported the bookmarks file earlier), it takes it over.
+- Changes are made in place (renamed, moved, re-pointed) rather than deleting and re-adding, so the browser's own sync carries them to your other devices — including phones, which can't run extensions. If two computers run the extension, they both look after the same synced folder instead of making a second one.
+- If you turned on the home-network login (`REQUIRE_LOGIN_LAN`), sign in to the homepage once in that browser; the extension uses that sign-in.
+- The toolbar button shows the last result, **Sync now**, **Settings** and **Open homepage**; a red **!** means it needs attention (address not set, permission not given, or the homepage asked for a login).
+
+Developer mode in Chrome may occasionally remind you that an unpacked extension is installed; that's expected for an extension that isn't from the Chrome Web Store.
 
 ## Cloudflare and internet access
 

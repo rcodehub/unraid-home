@@ -1,0 +1,46 @@
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff; --surface: #f4f5f7; --text: #1d2125; --muted: #5d6670; --border: #d9dde2;
+  --accent: #e8590c; --accent-text: #ffffff; --ok: #2b8a3e; --bad: #c92a2a; --warn: #b35c00;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1b1e22; --surface: #24282d; --text: #e7e9ec; --muted: #9aa3ad; --border: #363c43; --ok: #51cf66; --bad: #ff6b6b; --warn: #ffa94d; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1 { font-size: 16px; margin: 0; display: flex; align-items: center; gap: 8px; }
+h1 img { width: 20px; height: 20px; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: 12.5px; }
+.btn {
+  appearance: none; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.btn:disabled { opacity: .6; cursor: default; }
+.status { padding: 10px 12px; border-radius: 10px; background: var(--surface); border: 1px solid var(--border); }
+.status.ok { border-left: 4px solid var(--ok); }
+.status.away { border-left: 4px solid var(--muted); }
+.status.setup, .status.error { border-left: 4px solid var(--bad); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+/* Popup */
+body.popup { width: 360px; padding: 14px; display: grid; gap: 12px; }
+
+/* Settings page */
+body.options { padding: 24px 16px 48px; }
+.options main { max-width: 620px; margin: 0 auto; display: grid; gap: 18px; }
+.field { display: grid; gap: 4px; }
+.field > span:first-child { font-weight: 600; font-size: 13px; }
+input[type=text], input[type=number], select {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%;
+}
+input[type=number] { width: 110px; }
+input:focus, select:focus { outline: none; border-color: var(--accent); }
+.check { display: flex; gap: 8px; align-items: flex-start; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+.card { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); display: grid; gap: 14px; }
+.card h2 { font-size: 14px; margin: 0; }
+.saved { color: var(--ok); font-size: 13px; }
+.err { color: var(--bad); font-size: 13px; }

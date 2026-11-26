@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unraid Home Bookmarks – Settings</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="options">
+  <main>
+    <h1><img src="icons/icon-32.png" alt="">Unraid Home Bookmarks</h1>
+    <p class="muted">Keeps one bookmarks folder in step with the apps on your Unraid Home page. It syncs only while your homepage can be reached, so on your home network; away from home nothing changes.</p>
+
+    <form id="form" class="card" novalidate>
+      <h2>Your homepage</h2>
+      <label class="field">
+        <span>Homepage address</span>
+        <input id="url" type="text" placeholder="http://192.168.5.105:8484" autocomplete="off" spellcheck="false">
+        <span class="muted">The address you open Unraid Home by at home. Saving asks the browser to let this extension read from it.</span>
+      </label>
+
+      <h2>The bookmarks folder</h2>
+      <label class="field">
+        <span>Folder name</span>
+        <input id="folder" type="text" maxlength="80">
+        <span class="muted">The extension owns this folder: anything you add inside it is removed at the next sync. If a folder with this name is already there, it is taken over (handy if you imported the homepage's bookmarks file before).</span>
+      </label>
+      <label class="field">
+        <span>Where</span>
+        <select id="place">
+          <option value="bar">Bookmarks bar</option>
+          <option value="other">Other bookmarks</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Addresses</span>
+        <select id="which">
+          <option value="home">Home-network addresses</option>
+          <option value="internet">Internet addresses</option>
+          <option value="both">Both, in two sub-folders</option>
+        </select>
+        <span class="muted">Internet addresses are only included for apps really reachable from the internet (with Nginx Proxy Manager: ones that have a proxy host).</span>
+      </label>
+      <label class="check"><input id="groups" type="checkbox"><span>A sub-folder for each group on the page</span></label>
+      <label class="check"><input id="hidden" type="checkbox"><span>Include apps hidden on the page</span></label>
+      <label class="field">
+        <span>Sync every (minutes)</span>
+        <input id="minutes" type="number" min="1" max="1440" step="1">
+        <span class="muted">It also syncs when the browser starts and whenever you press Sync now.</span>
+      </label>
+
+      <div class="row">
+        <button id="save" class="btn primary" type="submit">Save and sync</button>
+        <span id="note" role="status"></span>
+      </div>
+    </form>
+
+    <div id="status" class="status" hidden><p id="message"></p></div>
+  </main>
+  <script src="sync.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
