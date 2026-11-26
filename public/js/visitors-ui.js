@@ -6,13 +6,6 @@
 
 const vizState = { data: null, loading: false, error: '', days: 30, table: false, loadedFor: 0 };
 
-// Short, plain names for the chips in the recent list.
-const RECENT_LABELS = {
-  login_fail: 'wrong password', lockout: 'locked out', blocked_geo: 'country',
-  blocked_host: 'host name', blocked_rate: 'too many requests', blocked_origin: 'cross-site',
-  blocked_edit: 'edit from outside',
-};
-
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}) => {
   const e = document.createElementNS(SVG_NS, tag);
@@ -309,17 +302,7 @@ function visitorsBox(d) {
     box.append(tbl);
   }
 
-  if (v.recent && v.recent.length) {
-    box.append(el('h5', null, 'Recent failed sign-ins and blocked requests'));
-    const list = el('div', 'viz-recent');
-    for (const e of v.recent.slice(0, 25)) {
-      const row = el('div', 'sec-line');
-      const kind = RECENT_LABELS[e.kind] || e.kind.replace(/_/g, ' ');
-      row.append(el('span', 'sec-chip', kind));
-      row.append(`${new Date(e.t).toLocaleString()} · `, e.ip ? ipLink(e.ip) : 'address not recorded', `${e.country && e.country !== 'XX' ? ` (${e.country})` : ''}${e.detail ? ` · ${e.detail}` : ''}`);
-      list.append(row);
-    }
-    box.append(list);
-  }
+  // The event log, blocked / allowed / everything, with Load more (secview-ui.js).
+  box.append(activityBox());
   return box;
 }

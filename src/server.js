@@ -729,6 +729,79 @@ async function buildPayload(ctx) {
   };
 }
 
+/* ------------------------------------------------------- Security checklist */
+
+/*
+ * How the page is protected, as a short checklist for the Security overview. Each item is
+ * { id, state: 'good' | 'warn' | 'bad' | 'info', title, detail, where } — `where` names the place to change it.
+ * "Exposed" means the page looks reachable from the internet: a main domain is set, or internet visits
+ * were recorded lately. Some advice only matters then.
+ */
+function securityChecks(stats) {
+  const s = sec.summary();
+  const exposed = !!remoteDomain() || !!(stats && (stats.totals.visitsRemote || stats.totals.loginFail || stats.totals.blocked || stats.totals.probes));
+  const out = [];
+  const add = (id, state, title, detail, where) => out.push({ id, state, title, detail, where: where || '' });
+  const mins = (n) => (n >= 120 && n % 60 === 0 ? `${n / 60} hours` : `${n} minutes`);
+
+  if (!s.auth) add('login', 'bad', 'The login is turned off', 'Anyone who can reach the page can use and change it. Only leave it off if something else protects the page.', 'Container variable AUTH');
+  else add('login', 'good', 'The login is on', `Visitors from the internet always have to sign in. The password is ${s.passwordSource === 'env' ? 'set by the PASSWORD variable' : s.passwordSource === 'generated' ? 'the one generated at first start' : 'one you chose'} and is stored only as a salted hash.`, s.passwordSource === 'env' ? 'Unraid template → Password' : 'Edit mode → Security → Change password');
+
+  if (s.auth) {
+    if (s.twofa) add('twofa', s.recoveryLeft < 3 ? 'warn' : 'good', 'Authenticator sign-in is set up', `${s.recoveryLeft} recovery code${s.recoveryLeft === 1 ? '' : 's'} left.${s.recoveryLeft < 3 ? ' Make new ones before you run out.' : ''} Signing in takes the password or a code.`, 'Edit mode → Security');
+    else add('twofa', exposed ? 'warn' : 'info', 'No authenticator app', 'An authenticator app lets you sign in with a code from your phone, and its recovery codes get you back in if you lose the password.', 'Edit mode → Security');
+  }
+
+  add('edits', s.remoteReadOnly ? 'good' : 'bad', s.remoteReadOnly ? 'Changes only from your home network' : 'Changes are allowed from the internet',
+    s.remoteReadOnly ? 'Edit mode, Settings and password changes refuse anything that arrives through a tunnel or proxy, even when signed in.' : 'Someone with your password could rearrange the page or change settings from anywhere. Turn on "Changes only from my home network".',
+    'Settings → Signing in and access');
+
+  const lk = s.lockout;
+  add('lockout', lk.attempts <= 10 ? 'good' : 'warn', 'Wrong passwords lock an address out',
+    `${lk.attempts} wrong in ${mins(lk.windowMinutes)} locks that address out for ${mins(lk.minutes)}, doubling each time up to a day.${lk.allowsPassword ? ' The right password still works during a lockout (only one try every 10 seconds).' : ' A locked-out address can\'t sign in at all until it ends.'} Every address is also limited to ${s.rateLimit} requests a minute.`,
+    'Settings → Signing in and access (advanced)');
+
+  const rm = s.sessionMinutes.remote;
+  add('session', rm === 0 ? 'warn' : 'good', rm === 0 ? 'Internet sign-ins never expire' : `Internet sign-ins expire after ${mins(rm)} idle`,
+    rm === 0 ? 'A browser that signed in from outside stays signed in for good. A timeout limits the damage of a lost phone or a shared computer.' : 'Sign-ins from your home network follow their own timeout.', 'Settings → Signing in and access');
+
+  add('home', s.requireLoginLan ? 'good' : 'info', s.requireLoginLan ? 'Your home network has to sign in too' : 'No login on your home network',
+    s.requireLoginLan ? 'Everyone signs in, at home as well.' : 'Anyone on your home network (and anything on it, like a guest\'s phone) can use and change the page without the password. Fine for most homes; turn on the home-network login if not.',
+    'Settings → Signing in and access');
+
+  const geo = s.geoAllow.length ? `Only ${s.geoAllow.join(', ')} can reach the page` : s.geoBlock.length ? `${s.geoBlock.join(', ')} ${s.geoBlock.length === 1 ? 'is' : 'are'} refused` : '';
+  if (geo) add('geo', 'good', 'Country filter is on', `${geo}. Countries come from Cloudflare.`, 'Settings → Signing in and access');
+  else add('geo', 'info', 'No country filter', exposed ? `Internet visitors from every country can reach the login.${stats && stats.countries.length ? ` Attacks lately came from ${stats.countries.slice(0, 4).map((c) => c.name).join(', ')}.` : ''} If you only use it from home countries, an allow-list (or a Cloudflare WAF rule) cuts most of the noise.` : 'Only matters once the page is reachable from the internet.', 'Settings → Signing in and access');
+
+  if (exposed) {
+    add('access', cf.configured && cf.accessEmails.length ? 'good' : 'info', cf.configured && cf.accessEmails.length ? 'Cloudflare Access is set up by the helper' : 'Cloudflare Access: not checked',
+      cf.configured && cf.accessEmails.length ? `Only ${cf.accessEmails.join(', ')} get past Cloudflare's own login.` : 'This page can\'t see whether Cloudflare Access is in front of it. A Cloudflare Access login stops strangers before they ever reach this page, and is the strongest protection you can add.',
+      'Cloudflare dashboard → Zero Trust → Access');
+  }
+
+  const dockerHost = options.str('DOCKER_HOST');
+  const viaProxy = /^tcp:|^https?:/i.test(dockerHost);
+  if (CFG.dockerControls) add('docker', 'warn', 'Container controls are on', 'The page can start, stop and restart containers (home network only, signed in). Turn them off if you don\'t use them.', 'Settings → Which apps appear');
+  else add('docker', viaProxy ? 'good' : (exposed ? 'info' : 'good'), viaProxy ? 'Docker through a socket proxy' : 'Docker socket mounted directly',
+    viaProxy ? 'The page reaches Docker through a proxy that only allows what you let through.' : 'The page only ever reads the container list, but the socket itself would allow much more if this container were broken into. A socket proxy limits it to listing containers.',
+    'docs/security.md → Docker socket proxy');
+
+  const channels = notify.channels();
+  const chosen = new Set(notify.chosen());
+  const watched = ['lockout', 'login_new_country'].filter((e) => chosen.has(e));
+  if (!channels.length) add('alerts', exposed ? 'warn' : 'info', 'No alerts set up', 'Nothing tells you when someone gets locked out or signs in from a new country. Add ntfy, Gotify, Discord, a webhook or email.', 'Settings → Alerts');
+  else add('alerts', watched.length ? 'good' : 'warn', watched.length ? `Alerts go to ${channels.join(', ')}` : 'Alerts are set up, but not for sign-in trouble',
+    watched.length ? `You're told about ${watched.map((e) => (e === 'lockout' ? 'lockouts' : 'sign-ins from a new country')).join(' and ')}.` : 'Tick lockouts and sign-ins from a new country so you hear about attacks.', 'Edit mode → Security → Alerts');
+
+  if (!CFG.analytics) add('history', 'info', 'Visitor history is off', 'Nothing is recorded, so attacks can\'t be seen here.', 'Settings → Visitor history');
+  else if (CFG.analyticsIpMode !== 'full') add('history', 'info', `Visitor addresses are ${CFG.analyticsIpMode === 'none' ? 'not recorded' : 'partly hidden'}`, 'Good for privacy, but you can\'t tell attackers apart or look them up.', 'Settings → Visitor history');
+
+  if (s.allowedHosts) add('hosts', 'good', 'Only your own host names are answered', `${s.allowedHosts} host name${s.allowedHosts === 1 ? '' : 's'} allowed; anything else is refused, which blocks DNS-rebinding tricks.`, 'Settings → Signing in and access (advanced)');
+  else if (exposed) add('hosts', 'info', 'Any host name is answered', 'Listing the names you use (like home.example.com and the server\'s address) refuses requests for anything else.', 'Settings → Signing in and access (advanced)');
+
+  return out;
+}
+
 /* ------------------------------------------------------- Connection status (NPM + Cloudflare) */
 
 // Each check is a real call to someone else's API, so results are cached for a minute and the two run
@@ -1097,6 +1170,40 @@ async function handleApi(req, res, rawPath, ctx) {
     if (!ip) throw new HttpError(400, 'That is not an IP address');
     const [who, seen] = await Promise.all([ipinfo.lookup(ip), analytics.history(ip)]);
     return send(res, 200, { ...who, seen });
+  }
+
+  /*
+   * GET /api/analytics/events?filter=blocked|allowed|all&internet=1&cursor=…&limit=50 — the Recent activity
+   * list on the Visitors panel, a page at a time (home network only). `next` in the answer fetches the next page.
+   */
+  if (rawPath === '/api/analytics/events' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'The visitor history is only shown from your home network');
+    if (!CFG.analytics) return send(res, 200, { events: [], next: null, enabled: false });
+    const q = new URL(req.url, 'http://x').searchParams;
+    const filter = ['blocked', 'allowed', 'all'].includes(q.get('filter')) ? q.get('filter') : 'blocked';
+    return send(res, 200, await analytics.events({ filter, internet: q.get('internet') === '1', cursor: q.get('cursor') || '', limit: Number(q.get('limit')) || 50 }));
+  }
+
+  /*
+   * GET /api/security/overview?days=7 — the Security overview on the Visitors panel (home network only):
+   * a checklist of how the page is protected, who is locked out right now, and the last few days' attacks
+   * and sign-ins from the internet.
+   */
+  if (rawPath === '/api/security/overview' && m === 'GET') {
+    if (!ctx.canEdit) throw new HttpError(403, 'The security overview is only shown from your home network');
+    const days = Number(new URL(req.url, 'http://x').searchParams.get('days')) || 7;
+    const stats = CFG.analytics ? await analytics.security(days) : null;
+    return send(res, 200, { checks: securityChecks(stats), lockouts: sec.lockouts(), stats, analytics: CFG.analytics });
+  }
+
+  // POST /api/security/unlock { "key": "203.0.113.9" } — lift a login lockout early (home network only).
+  if (rawPath === '/api/security/unlock' && m === 'POST') {
+    if (!ctx.canEdit) throw new HttpError(403, 'Lockouts can only be lifted from your home network');
+    const b = await readJson(req);
+    if (typeof b.key !== 'string' || !b.key || b.key.length > 64) throw new HttpError(400, 'Expected { "key": "<address>" }');
+    if (!sec.unlock(b.key)) throw new HttpError(404, 'That address is not locked out');
+    events.add({ type: 'lockout_lifted', ip: ctx.ip, detail: b.key });
+    return send(res, 200, { ok: true, lockouts: sec.lockouts() });
   }
 
   // GET /api/activity — recent sign-ins, lockouts, alerts-worthy events (your home network only)

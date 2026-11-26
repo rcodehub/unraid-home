@@ -26,9 +26,17 @@ A dashboard of who has been reaching the page, kept in a **flat file store in `/
 - A chart of failed sign-ins and blocked requests a day.
 - Most opened apps, top countries, busiest addresses and browsers.
 - Most probed paths, and a per-app availability table with checks, missed checks and outages.
-- The most recent failed sign-ins and blocked requests, with time, address, country and reason.
+- **Recent activity**: the event log, newest first, 50 at a time with **Load more** to go back through the whole recorded history (`ANALYTICS_RAW_DAYS`). Show **Blocked & failed** (wrong passwords, lockouts, blocked requests, scans), **Allowed** (page loads, sign-ins and sign-outs, apps opened) or **Everything**, and tick *Only from the internet* to leave out your own home-network traffic. Each line has the time, address, country, and what happened (the path, how someone signed in, their browser).
 - **Click any address** (here, in busiest addresses, or in the Activity log) for a popup about it: who it is registered to — network name, owner, address range, country, registry, registration dates and the abuse contact, looked up through [RDAP](https://about.rdap.org/) (the modern WHOIS) via rdap.org — its reverse DNS name, and everything this server recorded from it (first and last seen, countries, what it did, which paths it scanned, its latest events). Buttons open the address on whois.com, AbuseIPDB, ipinfo.io, Shodan and Hurricane Electric's BGP toolkit in a new tab. Addresses on your own network are never looked up anywhere, and answers are kept for a day.
 - **Show numbers** turns the charts into a plain table, and **Download CSV** saves one row per day.
+
+**Security overview.** At the top of the Visitors page, a **Security** section gives the overall picture:
+
+- **A checklist** of how the page is protected, problems first: whether the login is on, the authenticator app, whether changes are home-network only, the lockout rules, how long internet sign-ins last, the home-network login, the country filter, Cloudflare Access, Docker access, alerts, the visitor history and the host-name allow-list. Each item says what it means and where to change it; things already in place fold into one line. Some advice only appears once the page looks reachable from the internet (a main domain is set, or internet visits were recorded).
+- **Locked out right now**: every address the login has locked out, until when, with an **Unlock** button to let one try again early (logged in the activity log).
+- For today, 7 or 30 days: wrong passwords and lockouts, blocked requests, scans, how many different addresses attacked and from which countries, and sign-ins from the internet.
+- **Sign-ins from the internet**: every address that signed in from outside, how (password, authenticator or recovery code) and when, so you can check you recognise them.
+- **Most active attackers**: the addresses with the most wrong passwords, lockouts, blocked requests and scans.
 
 **Getting there.** On your home network a **Visitors** button sits next to **Edit** in the header, so you can open the dashboard without going into Edit mode; it is also a panel inside Edit mode. The button never appears over the internet.
 

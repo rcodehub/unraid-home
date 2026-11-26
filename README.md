@@ -10,7 +10,7 @@ A self-populating homepage for your [Unraid](https://unraid.net) server. It find
 - **Make it yours.** Rename, regroup, hide and pin tiles, add your own links and pages, pick from ten themes or build your own — all from the page, no files to edit.
 - **Keeps an eye on things.** Status dots, *Update available* badges, server stats, and alerts by ntfy, Gotify, Discord, webhook or email.
 - **Safe to open to the internet.** A login (with optional authenticator app), lockouts, country filters, and a reduced view for visitors from outside.
-- **Sees who's knocking.** A visitor history of page loads, sign-ins and blocked requests; click any address to see who it belongs to.
+- **Sees who's knocking.** A security checklist, who's locked out, who signed in from outside, and a history of every visit, sign-in and blocked request; click any address to see who it belongs to.
 - **Internet access made easy (optional).** Creates and manages your Nginx Proxy Manager proxy hosts and Cloudflare tunnel records for you.
 - **Bookmarks.** Download your apps as a bookmarks file, or let the browser extension keep a bookmarks folder up to date.
 

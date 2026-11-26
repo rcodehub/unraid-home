@@ -781,11 +781,33 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
   };
 
   const summary = () => ({
-    auth: S.authOn, twofa: !!tf, geoAllow: [...S.geoAllow], geoBlock: [...S.geoBlock], trustedNets: trustedCount,
+    auth: S.authOn, twofa: !!tf, recoveryLeft: tf ? tf.recovery.length : 0, passwordSource: pw ? pw.source : '',
+    geoAllow: [...S.geoAllow], geoBlock: [...S.geoBlock], trustedNets: trustedCount,
     remoteReadOnly: S.remoteReadOnly, allowedHosts: S.allowedHosts.size, trustProxy: S.trustProxy,
-    requireLoginLan: limits().requireLoginLan,
+    requireLoginLan: limits().requireLoginLan, readOnly: !!locked(),
     sessionMinutes: { lan: Math.round(limits().lanMs / 60e3), remote: Math.round(limits().remoteMs / 60e3) },
+    lockout: { attempts: S.maxFails, windowMinutes: Math.round(S.failWindowMs / 60e3), minutes: Math.round(S.lockMs / 60e3), allowsPassword: S.lockAllowsPassword },
+    rateLimit: S.rateLimit,
   });
 
-  return { init, gate, handleAuthApi, status, summary, clientInfo: client, setCookie, note, track };
+  /*
+   * Addresses locked out of the login right now, for the security overview. `key` is what the lockout is
+   * counted on: the address itself, or its /64 for IPv6.
+   */
+  const lockouts = () => {
+    const now = Date.now();
+    return [...fails.entries()].filter(([, f]) => f.lockUntil > now)
+      .map(([key, f]) => ({ key, until: new Date(f.lockUntil).toISOString(), strikes: f.strikes }))
+      .sort((a, b) => (a.until < b.until ? 1 : -1)).slice(0, 100);
+  };
+  // Lifts one lockout early (and forgets its recent failures). The next wrong password starts counting again.
+  const unlock = (key) => {
+    const f = fails.get(String(key || ''));
+    if (!f) return false;
+    fails.delete(String(key));
+    log(`lockout lifted by hand for ${key}`);
+    return true;
+  };
+
+  return { init, gate, handleAuthApi, status, summary, lockouts, unlock, clientInfo: client, setCookie, note, track };
 };

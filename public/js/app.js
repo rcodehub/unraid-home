@@ -206,7 +206,7 @@ function render() {
     const b = el('button', 'btn', '← Back to apps'); b.type = 'button';
     b.addEventListener('click', () => toggleVisitors(false));
     back.append(b);
-    main.append(back, connectionsBox(d), visitorsBox(d));
+    main.append(back, connectionsBox(d), securityOverviewBox(d), visitorsBox(d));
     renderStats(d);
     return;
   }

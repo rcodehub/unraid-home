@@ -1043,3 +1043,63 @@ test('address details: registry record, reverse DNS and what the history saw, ho
     rdapSrv.close();
   }
 });
+
+test('security overview, lockouts you can lift, and the paged activity log', async () => {
+  start('src/server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18668', CONFIG_DIR: path.join(tmp, 'secview'), PASSWORD: PW, LOGIN_MAX_ATTEMPTS: '2', REMOTE_DOMAIN: 'example.com' });
+  await waitFor('http://127.0.0.1:18668/api/health');
+  const c = client('http://127.0.0.1:18668');
+  const from = (ip, cc) => ({ 'X-Forwarded-For': ip, 'CF-IPCountry': cc });
+  // An attacker: two wrong passwords from one address, which locks it out.
+  const bad = client('http://127.0.0.1:18668');
+  await bad('POST', '/api/login', { password: 'wrong wrong wrong' }, from('198.51.100.7', 'RU'));
+  await bad('POST', '/api/login', { password: 'wrong wrong wrong' }, from('198.51.100.7', 'RU'));
+  // Someone who signs in properly from outside, then opens the page.
+  const me = client('http://127.0.0.1:18668');
+  assert.equal((await me('POST', '/api/login', { password: PW }, from('203.0.113.50', 'US'))).status, 200);
+  assert.equal((await me('GET', '/', undefined, from('203.0.113.50', 'US'))).status, 200);
+  // Lots of page loads from home, to page through.
+  for (let i = 0; i < 60; i++) await c('GET', '/');
+
+  const o = (await c('GET', '/api/security/overview?days=7')).json;
+  const check = (id) => o.checks.find((x) => x.id === id);
+  assert.equal(check('login').state, 'good');
+  assert.equal(check('edits').state, 'good');
+  assert.equal(check('twofa').state, 'warn');   // exposed (a main domain is set) and no authenticator
+  assert.equal(check('alerts').state, 'warn');  // exposed and no alert channel
+  for (const x of o.checks) { assert.ok(['good', 'warn', 'bad', 'info'].includes(x.state)); assert.ok(x.title && x.detail); }
+  assert.deepEqual(o.lockouts.map((l) => l.key), ['198.51.100.7']);
+  assert.ok(o.stats.totals.loginFail >= 1 && o.stats.totals.lockout >= 1, JSON.stringify(o.stats.totals));
+  assert.equal(o.stats.offenders[0].ip, '198.51.100.7');
+  assert.equal(o.stats.offenders[0].country, 'RU');
+  assert.deepEqual(o.stats.signins.map((s) => [s.ip, s.country, s.count]), [['203.0.113.50', 'US', 1]]);
+  assert.equal(o.stats.signins[0].methods.password, 1);
+
+  // Lift the lockout; then it's gone, and lifting it again says so.
+  const u = await c('POST', '/api/security/unlock', { key: '198.51.100.7' });
+  assert.equal(u.status, 200);
+  assert.deepEqual(u.json.lockouts, []);
+  assert.equal((await c('POST', '/api/security/unlock', { key: '198.51.100.7' })).status, 404);
+
+  // The log: blocked only, allowed only, internet only, and paging that ends.
+  const page = (q) => c('GET', `/api/analytics/events?${q}`).then((r) => r.json);
+  const blocked = await page('filter=blocked');
+  assert.ok(blocked.events.length >= 2 && blocked.events.every((e) => ['login_fail', 'lockout', 'probe'].includes(e.kind) || e.kind.startsWith('blocked_')));
+  const allowedOut = await page('filter=allowed&internet=1');
+  assert.ok(allowedOut.events.some((e) => e.kind === 'login_ok' && e.ip === '203.0.113.50'));
+  assert.ok(allowedOut.events.every((e) => e.remote));
+  // Home page loads, 25 at a time: newest first, no repeats, and a cursor until the end.
+  const seen = [];
+  let cursor = '';
+  for (let n = 0; n < 10; n++) {
+    const p = await page(`filter=allowed&limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    seen.push(...p.events);
+    if (!p.next) break;
+    cursor = p.next;
+  }
+  assert.ok(seen.filter((e) => e.kind === 'visit' && !e.remote).length >= 60);
+  const stamps = seen.map((e) => e.t);
+  assert.deepEqual([...stamps].sort().reverse(), stamps);
+  // Not from outside.
+  assert.equal((await c('GET', '/api/security/overview', undefined, from('203.0.113.9', 'US'))).status, 401);
+  assert.equal((await c('GET', '/api/analytics/events', undefined, from('203.0.113.9', 'US'))).status, 401);
+});

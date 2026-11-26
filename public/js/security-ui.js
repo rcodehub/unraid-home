@@ -24,7 +24,7 @@ async function secLoadActivity() {
 
 const SEC_LABELS = {
   login_ok: 'Signed in', login_fail: 'Failed sign-in', lockout: 'Locked out', logout: 'Signed out',
-  login_new_country: 'New country', password_changed: 'Password changed', twofa_changed: 'Two-factor changed',
+  login_new_country: 'New country', lockout_lifted: 'Lockout lifted', password_changed: 'Password changed', twofa_changed: 'Two-factor changed',
   recovery_used: 'Recovery code used', geo_blocked: 'Blocked by country', edit_blocked: 'Edit refused (remote)',
   uptime_down: 'Address down', uptime_up: 'Address back', container_stopped: 'Container stopped',
   update_available: 'Update available', npm_created: 'NPM hosts created', npm_removed: 'NPM hosts removed', npm_renamed: 'Address renamed', cloudflare_changed: 'Cloudflare changed',

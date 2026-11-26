@@ -306,6 +306,105 @@ module.exports = function createAnalytics(opts = {}) {
   }
 
   /*
+   * The event log, newest first, a page at a time, for the Recent activity list.
+   *   filter    'blocked' (wrong passwords, lockouts, blocked requests, scans), 'allowed' (page loads,
+   *             sign-ins, sign-outs, apps opened) or 'all'
+   *   internet  only events from outside your home network
+   *   cursor    where the previous page stopped ('YYYY-MM-DD:<line>'); blank starts from the newest
+   * Returns { events, next } — `next` is the cursor for the following page, or null at the end. Day files
+   * are only ever appended to, so a cursor stays valid while new events arrive.
+   */
+  const FILTERS = {
+    blocked: (k) => k === 'login_fail' || k === 'lockout' || k === 'probe' || k.startsWith('blocked_'),
+    allowed: (k) => k === 'visit' || k === 'login_ok' || k === 'logout' || k === 'app_open',
+    all: (k) => k !== 'uptime_down' && k !== 'uptime_up',
+  };
+  async function events({ filter = 'blocked', internet = false, cursor = '', limit = 50 } = {}) {
+    if (!enabled) return { events: [], next: null };
+    await queue(flush);
+    const want = FILTERS[filter] || FILTERS.blocked;
+    const n = Math.max(1, Math.min(200, Math.floor(limit) || 50));
+    const m = /^(\d{4}-\d{2}-\d{2}):(\d+)$/.exec(cursor || '');
+    const oldest = dayOf(Date.now() - rawDays * DAY_MS);
+    let day = m ? m[1] : dayOf(Date.now());
+    let stop = m ? Number(m[2]) : Infinity; // read lines below this index
+    const out = [];
+    while (day >= oldest) {
+      let lines = [];
+      try { lines = (await fsp.readFile(rawFile(day), 'utf8')).split('\n'); } catch { /* no file that day */ }
+      for (let i = Math.min(stop, lines.length) - 1; i >= 0; i--) {
+        if (!lines[i]) continue; // eslint-disable-line no-continue
+        let e;
+        try { e = JSON.parse(lines[i]); } catch { continue; } // eslint-disable-line no-continue
+        if (!want(String(e.kind || '')) || (internet && !e.remote)) continue; // eslint-disable-line no-continue
+        out.push(e);
+        if (out.length >= n) return { events: out, next: `${day}:${i}` };
+      }
+      day = dayOf(new Date(`${day}T12:00:00Z`).getTime() - DAY_MS);
+      stop = Infinity;
+    }
+    return { events: out, next: null };
+  }
+
+  /*
+   * The security picture of the last `span` days (up to ANALYTICS_RAW_DAYS), from the raw log: totals,
+   * the addresses doing the most damage, and every address that signed in from the internet (so you can
+   * check you recognise them). Cached for half a minute: it reads a few days of log.
+   */
+  let secCache = { key: '', at: 0, value: null };
+  async function security(span = 7) {
+    if (!enabled) return null;
+    const days = Math.max(1, Math.min(rawDays, Math.floor(span) || 7));
+    if (secCache.key === String(days) && Date.now() - secCache.at < 30e3) return secCache.value;
+    await queue(flush);
+    const totals = { loginFail: 0, lockout: 0, blocked: 0, probes: 0, loginOkRemote: 0, visitsRemote: 0, badAddresses: 0 };
+    const bad = new Map();     // ip -> { ip, country, fails, lockouts, blocked, probes, last }
+    const signins = new Map(); // ip -> { ip, country, count, last, methods }
+    const badCountries = {};
+    for (let i = days - 1; i >= 0; i--) {
+      let text = '';
+      try { text = await fsp.readFile(rawFile(dayOf(Date.now() - i * DAY_MS)), 'utf8'); } catch { continue; } // eslint-disable-line no-continue
+      for (const line of text.split('\n')) {
+        if (!line) continue; // eslint-disable-line no-continue
+        let e;
+        try { e = JSON.parse(line); } catch { continue; } // eslint-disable-line no-continue
+        const k = String(e.kind || '');
+        if (k === 'visit' && e.remote) totals.visitsRemote++;
+        if (k === 'login_ok' && e.remote) {
+          totals.loginOkRemote++;
+          const key = e.ip || '(not recorded)';
+          const r = signins.get(key) || { ip: e.ip || '', country: e.country || '', count: 0, last: '', methods: {} };
+          r.count++; r.last = e.t; if (e.country && e.country !== 'XX') r.country = e.country;
+          if (e.method) r.methods[e.method] = (r.methods[e.method] || 0) + 1;
+          signins.set(key, r);
+        }
+        if (!FILTERS.blocked(k)) continue; // eslint-disable-line no-continue
+        if (k === 'login_fail') totals.loginFail++;
+        else if (k === 'lockout') totals.lockout++;
+        else if (k === 'probe') totals.probes++;
+        else totals.blocked++;
+        if (e.country && e.country !== 'XX') bump(badCountries, e.country);
+        const key = e.ip || '(not recorded)';
+        const r = bad.get(key) || { ip: e.ip || '', country: '', fails: 0, lockouts: 0, blocked: 0, probes: 0, total: 0, last: '' };
+        if (k === 'login_fail') r.fails++; else if (k === 'lockout') r.lockouts++; else if (k === 'probe') r.probes++; else r.blocked++;
+        r.total++; r.last = e.t;
+        if (e.country && e.country !== 'XX') r.country = e.country;
+        bad.set(key, r);
+      }
+    }
+    totals.badAddresses = [...bad.keys()].filter((k) => k !== '(not recorded)').length;
+    const value = {
+      days, totals,
+      offenders: [...bad.values()].sort((a, b) => (b.fails * 5 + b.lockouts * 20 + b.total) - (a.fails * 5 + a.lockouts * 20 + a.total)).slice(0, 15),
+      signins: [...signins.values()].sort((a, b) => (b.last > a.last ? 1 : -1)).slice(0, 15),
+      countries: Object.entries(badCountries).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name, count]) => ({ name, count })),
+      ipMode,
+    };
+    secCache = { key: String(days), at: Date.now(), value };
+    return value;
+  }
+
+  /*
    * Everything recorded about one address, for the address popup: the whole raw log of the last
    * ANALYTICS_RAW_DAYS days (only lines that mention it are parsed), plus how many events the daily
    * rollup counted for it on older days.
@@ -418,7 +517,7 @@ module.exports = function createAnalytics(opts = {}) {
   // Called on shutdown so the last few events aren't lost.
   const stop = () => queue(async () => { await flush(); dirty = true; await saveRollup(); });
 
-  return { start, stop, record, check, recent, history, summary, enabled, agentName, flush: () => queue(async () => { await flush(); await saveRollup(); }) };
+  return { start, stop, record, check, recent, history, events, security, summary, enabled, agentName, flush: () => queue(async () => { await flush(); await saveRollup(); }) };
 };
 module.exports.agentName = agentName;
 module.exports.maskIp = maskIp;

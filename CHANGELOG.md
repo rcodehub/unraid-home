@@ -287,3 +287,9 @@ Added
 - **Address details.** Click any address on the Visitors panel (recent failed sign-ins and blocked requests, busiest addresses) or in the Activity log for a popup: who it is registered to (network, owner, range, country, registry, dates, abuse contact; RDAP via rdap.org), its reverse DNS, and everything the visitor history recorded from it (first and last seen, countries, kinds of event, scanned paths, latest events). Links open it on whois.com, AbuseIPDB, ipinfo.io, Shodan and bgp.he.net. Home network only; your own network's addresses are never looked up; answers are cached for a day.
 - **Version number** at the bottom of the page (home network only), linking to this changelog.
 - **Extension download.** The bookmarks extension is now in the image and can be downloaded from the page: *Bookmarks extension* at the bottom, or *Download extension* in the Bookmarks window, which also says how to install it. A GitHub workflow publishes the same zip on the `bookmarks-extension` release, linked from the README.
+
+## 1.14.0 — 2026-11-26
+
+Added
+- **Security overview** at the top of the Visitors page: a checklist of how the page is protected (login, authenticator, home-only changes, lockout rules, sign-in timeouts, country filter, Cloudflare Access, Docker access, alerts and more), problems first, each saying where to change it; the addresses locked out right now, with **Unlock**; and for today, 7 or 30 days the wrong passwords, lockouts, blocked requests, scans, attacking addresses and countries, every sign-in from the internet (to check you recognise them) and the most active attackers.
+- **Recent activity** now shows allowed access as well as blocked: *Blocked & failed*, *Allowed* (page loads, sign-ins, sign-outs, apps opened) or *Everything*, optionally only from the internet, 50 at a time with **Load more** back through the whole recorded history. Scans are included with the blocked events.
