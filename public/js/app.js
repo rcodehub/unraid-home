@@ -423,10 +423,13 @@ const npmState = { plan: null, results: null, kind: '', busy: false, error: '', 
 function npmSummary(rows) {
   const c = {};
   for (const r of rows) { const k = npmKind(r); c[k] = (c[k] || 0) + 1; }
-  const parts = [`${rows.length} app${rows.length === 1 ? '' : 's'}`];
+  const linked = rows.filter((r) => r.status === 'linked').length;
+  const apps = rows.length - linked - rows.filter((r) => r.status === 'orphan').length;
+  const parts = [`${apps} app${apps === 1 ? '' : 's'}`];
   if (c.missing) parts.push(`${c.missing} missing`);
   if (c.inplace) parts.push(`${c.inplace} in place`);
   if (c.elsewhere) parts.push(`${c.elsewhere} pointing elsewhere`);
+  if (linked) parts.push(`${linked} other address${linked === 1 ? '' : 'es'} for an app`);
   parts.push(c.attention ? `${c.attention} need${c.attention === 1 ? 's' : ''} attention` : 'nothing needs attention');
   return parts.join(', ');
 }
@@ -570,9 +573,9 @@ function npmButton(text, cls, onClick) {
 }
 
 function npmRow(r, n, failed, made) {
-  const reachableHidden = r.status === 'exists' && (r.hidden || r.off);
+  const reachableHidden = (r.status === 'exists' || r.status === 'linked') && (r.hidden || r.off);
   const warn = reachableHidden || r.status === 'orphan';
-  const look = r.status === 'orphan' ? 'differs' : r.status;
+  const look = r.status === 'orphan' ? 'differs' : r.status === 'linked' ? 'exists' : r.status;
   const row = el('div', `npm-row npm-${look}${warn ? ' npm-warn' : ''}${r.off ? ' npm-off' : ''}`);
   if (r.status === 'new' && !r.off) {
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = npmState.picked.has(r.id);
@@ -591,7 +594,7 @@ function npmRow(r, n, failed, made) {
   if (r.off && r.status === 'new') note('Set to no proxy: never created, automatically or by Create.', 'info');
   else if (r.off) note('Set to no proxy, but a host for it exists in Nginx Proxy Manager.', 'bad');
   if (r.status === 'orphan') note(r.detail, 'bad');
-  else if (r.detail) note(r.detail);
+  else if (r.detail) note(r.detail, r.adopted || (r.status === 'linked' && !(r.hidden || r.off)) ? 'info' : '');
   if (r.alsoServes && r.alsoServes.length) note(`This proxy host also answers for ${r.alsoServes.join(', ')}. Removing it removes ${r.alsoServes.length === 1 ? 'that address' : 'those addresses'} too.`, 'info');
   if (r.self && r.status === 'new' && !r.off) note('This homepage itself. It is never created automatically or by Add all missing; Create puts it on the internet at this address (it still asks for the password there).', 'info');
   else if (r.noAuto && !r.off && r.status === 'new') note('Never created automatically. Create or Add all missing still can.', 'info');
@@ -605,12 +608,12 @@ function npmRow(r, n, failed, made) {
     if (r.self) note(`This is the homepage itself: removing its host means ${r.domain} no longer opens this page from the internet (your home network is unaffected).`, 'bad');
     if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to never auto-create afterwards; use Create to give it its own host.`, 'bad');
     acts.append(el('span', 'npm-ask', r.status === 'differs' ? 'Delete it anyway?' : 'Delete from NPM?'));
-    acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' ? { hosts: [r.hostId] } : { ids: [r.id] })));
+    acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' || r.status === 'linked' ? { hosts: [r.hostId] } : { ids: [r.id] })));
     acts.append(npmButton('Cancel', '', () => { npmState.confirm = null; render(); }));
   } else {
-    if (r.status === 'exists' || r.status === 'orphan' || r.status === 'differs') {
+    if (r.status === 'exists' || r.status === 'orphan' || r.status === 'linked' || r.status === 'differs') {
       const rm = npmButton('Remove', 'danger', () => { npmState.confirm = r.id; render(); });
-      rm.title = r.status === 'orphan' ? 'Delete this proxy host from Nginx Proxy Manager'
+      rm.title = r.status === 'orphan' || r.status === 'linked' ? 'Delete this proxy host from Nginx Proxy Manager'
         : r.status === 'differs' ? 'Delete this proxy host from Nginx Proxy Manager. It points somewhere else, so whatever it serves now stops being reachable at this address'
           : 'Delete this proxy host from Nginx Proxy Manager. The app is set to never auto-create, so the timer does not put it back';
       acts.append(rm);
@@ -643,7 +646,8 @@ function npmRow(r, n, failed, made) {
       acts.append(lab);
     }
   }
-  let badge = { new: 'missing', exists: 'in place', differs: 'differs', duplicate: 'duplicate', orphan: 'no container' }[r.status];
+  let badge = { new: 'missing', exists: 'in place', differs: 'differs', duplicate: 'duplicate', linked: 'other address', orphan: 'no container' }[r.status];
+  if (r.adopted) badge = 'in place (own name)';
   if (r.status === 'new' && r.off) badge = 'no proxy';
   if (reachableHidden) badge = 'reachable';
   if (made.has(r.id)) badge = 'created';
@@ -653,7 +657,8 @@ function npmRow(r, n, failed, made) {
 
 // Which list a row belongs in. "attention" is anything reachable from the internet that probably should not be.
 function npmKind(r) {
-  if ((r.status === 'exists' && (r.hidden || r.off)) || r.status === 'orphan') return 'attention';
+  if (((r.status === 'exists' || r.status === 'linked') && (r.hidden || r.off)) || r.status === 'orphan') return 'attention';
+  if (r.status === 'linked') return 'inplace';
   if (r.off) return 'noproxy';
   if (r.status === 'new') return 'missing';
   if (r.status === 'exists') return 'inplace';
@@ -736,7 +741,7 @@ function proxiesPage(d) {
   // the list out again). Remove all: every host this page can remove, after a confirmation listing them.
   // This homepage's own row is in neither: putting it on the internet, or taking it off, is a choice of its own.
   const addable = p ? p.rows.filter((r) => r.status === 'new' && !r.off && !r.hidden && !r.self) : [];
-  const removable = p ? p.rows.filter((r) => !r.self && (r.status === 'exists' || r.status === 'differs' || r.status === 'orphan')) : [];
+  const removable = p ? p.rows.filter((r) => !r.self && (r.status === 'exists' || r.status === 'differs' || r.status === 'linked' || r.status === 'orphan')) : [];
   if (p && p.rows.some((r) => r.status === 'new' && !r.off)) {
     const go = el('button', 'btn primary', `Create ${npmState.picked.size} selected`);
     go.type = 'button'; go.disabled = npmState.busy || !npmState.picked.size;

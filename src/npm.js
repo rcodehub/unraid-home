@@ -116,9 +116,49 @@ module.exports = function createNpm(opts) {
     return reaches(h, it) ? 'exists' : 'differs';
   }
 
-  // Any host that sends its traffic to this app, whatever its name (null if none).
-  function hostReaching(it, have) {
-    return [...new Set(have.values())].find((x) => reaches(x, it)) || null;
+  /*
+   * Which container a proxy host sends its traffic to, from where it forwards (null when that can't be told):
+   *   - the container's name (NPM on a shared Docker network: plex:32400), any port;
+   *   - one of the container's own addresses (br0 / macvlan, or its bridge address) and a port it listens on,
+   *     or any port if Docker lists none (br0 containers usually don't publish ports);
+   *   - the server's address and a port the container publishes (192.168.5.105:18989);
+   *   - exactly where its tile points (host-network containers, whose ports Docker doesn't list).
+   * ctx: { containers: [{ id, name, ips, privatePorts, publicPorts, item? }], serverHosts: ['192.168.5.105', …] }
+   */
+  function ownerOf(h, ctx) {
+    if (!ctx || !Array.isArray(ctx.containers)) return null;
+    const fh = String(h.forward_host || '').toLowerCase().replace(/^\[|\]$/g, '');
+    const fp = Number(h.forward_port);
+    if (!fh) return null;
+    const server = (ctx.serverHosts || []).map((x) => String(x).toLowerCase());
+    const cs = ctx.containers;
+    return cs.find((c) => fh === String(c.id).toLowerCase())
+      || cs.find((c) => (c.ips || []).includes(fh) && (!(c.privatePorts || []).length || c.privatePorts.includes(fp)))
+      || (server.includes(fh) && cs.find((c) => (c.publicPorts || []).includes(fp)))
+      || cs.find((c) => c.item && fh === String(c.item.host).toLowerCase() && fp === c.item.port)
+      || null;
+  }
+
+  /*
+   * Hosts made outside this page, under a name of your own (movies.example.com for plex), that forward to
+   * an app whose own address (plex.example.com) has no host: that host is the app's address. Only for
+   * addresses made up from the main domain with the container's own name; a name you chose on the Proxies
+   * page, or a Remote URL you typed, is kept as it is. Only hosts under the main domain count (the same ones
+   * otherwise listed as having no container); several: the oldest. Returns Map(app id -> host).
+   */
+  function adoptions(items, have, ctx, mainDomain) {
+    const out = new Map();
+    if (!have || !ctx || !mainDomain) return out;
+    const hosts = [...new Set(have.values())].sort((a, b) => Number(a.id) - Number(b.id));
+    const under = (h) => !!mainDomain && (h.domain_names || []).some((d) => { const x = String(d).toLowerCase(); return x === mainDomain || x.endsWith(`.${mainDomain}`); });
+    const claimed = new Set(items.map((i) => i.domain));
+    for (const it of items) {
+      if (!it.adoptable || have.get(it.domain)) continue;
+      const mine = hosts.filter((h) => under(h) && !(h.domain_names || []).some((d) => claimed.has(String(d).toLowerCase())) && (ownerOf(h, ctx) || {}).id === it.id);
+      const pick = mine[0];
+      if (pick) out.set(it.id, pick);
+    }
+    return out;
   }
 
   // Does this host send its traffic to this app? Either to the address and published port the tile uses,
@@ -134,12 +174,16 @@ module.exports = function createNpm(opts) {
   /*
    * items: [{ id, name, domain, scheme, host, port, hidden?, off?, auto? }]
    * status: new | exists | differs (domain taken, sends traffic elsewhere) | duplicate (two apps want one domain)
+   *         | linked (a host under `orphanDomain` with another name, that forwards to a container: see ownerOf)
    *         | orphan (a host under `orphanDomain` that no container claims, e.g. one whose container is gone)
+   * adopted: true on an app's row when its address is a host made outside this page (see adoptions).
+   * ctx: which containers there are and the server's addresses, for ownerOf; without it nothing is linked.
    * hidden / off / noAuto / auto are passed straight through for the page: hidden from the homepage,
    * "no proxy" chosen for it, "never auto-create" chosen for it, and whether automatic creation would make it.
    */
-  async function plan(items, orphanDomain) {
+  async function plan(items, orphanDomain, ctx) {
     const have = await existing();
+    const adopted = adoptions(items, have, ctx, orphanDomain);
     const seen = new Set();
     const rows = items.map((it) => {
       const row = {
@@ -151,20 +195,19 @@ module.exports = function createNpm(opts) {
       if (seen.has(it.domain)) { row.status = 'duplicate'; row.detail = 'Another container already wants this address'; return row; }
       seen.add(it.domain);
       let h = have.get(it.domain);
-      // This homepage is often reached at a name of your own choosing (home.example.com rather than
-      // unraid-home.example.com). A host that forwards to it is its host, whatever it is called, and not
-      // one "no container uses".
-      if (!h && it.self) {
-        h = hostReaching(it, have);
-        if (h) {
-          const names = (h.domain_names || []).map((x) => String(x).toLowerCase());
-          for (const n of names) seen.add(n);
-          row.domain = names[0] || row.domain;
-          delete row.proxyName; delete row.defaultName; // its name is the host's own; rename it in NPM
-        }
+      // A host of your own that forwards here is this app's address (see adoptions).
+      if (!h && adopted.has(it.id)) {
+        h = adopted.get(it.id);
+        const names = (h.domain_names || []).map((x) => String(x).toLowerCase());
+        for (const n of names) seen.add(n);
+        row.domain = names[0] || row.domain;
+        row.adopted = true;
+        row.detail = `Made outside this page under its own name. It forwards to ${it.name}, so this is ${it.name}'s internet address (tiles, bookmarks and the internet view use it).`;
       }
       if (h) {
-        const same = reaches(h, it);
+        // It reaches the app if it forwards where the tile points, to the container's name, or to any other
+        // address of that container (ownerOf); an adopted host does by definition.
+        const same = row.adopted || reaches(h, it) || (ownerOf(h, ctx) || {}).id === it.id;
         row.status = same ? 'exists' : 'differs';
         row.hostId = h.id;
         if (Number(h.certificate_id) > 0) row.certificate = true;
@@ -186,14 +229,19 @@ module.exports = function createNpm(opts) {
         // A host with several names is only an orphan when none of its names belongs to a container.
         if ((h.domain_names || []).some((x) => seen.has(String(x).toLowerCase()))) continue;
         done.add(h.id);
+        // Not under its app's own name, but it forwards to a container: say which.
+        const o = ownerOf(h, ctx);
         rows.push({
-          id: `host:${h.id}`, hostId: h.id, name: '', domain: (h.domain_names || [d]).join(', '),
-          target: `${h.forward_scheme}://${h.forward_host}:${h.forward_port}`, status: 'orphan',
-          detail: 'No container here uses this address, but Nginx Proxy Manager still answers for it.',
+          id: `host:${h.id}`, hostId: h.id, name: o ? o.name : '', domain: (h.domain_names || [d]).join(', '),
+          target: `${h.forward_scheme}://${h.forward_host}:${h.forward_port}`, status: o ? 'linked' : 'orphan',
+          ...(o ? { linkedTo: o.id, hidden: !!o.hidden, ...(o.self ? { self: true } : {}) } : {}),
+          detail: !o ? 'No container here uses this address, but Nginx Proxy Manager still answers for it.'
+            : o.item ? `Another address for ${o.name}: it forwards there, but ${o.name}'s internet address is ${adopted.has(o.id) ? String((adopted.get(o.id).domain_names || [])[0]).toLowerCase() : o.item.domain}.`
+              : `Forwards to ${o.name}, which has no web address on the homepage (no WebUI, or not reachable from the internet).`,
         });
       }
     }
-    const counts = { new: 0, exists: 0, differs: 0, duplicate: 0, orphan: 0 };
+    const counts = { new: 0, exists: 0, differs: 0, duplicate: 0, linked: 0, orphan: 0 };
     for (const r of rows) counts[r.status] += 1;
     return { rows, counts };
   }
@@ -246,11 +294,12 @@ module.exports = function createNpm(opts) {
   }
 
   // Creates the missing hosts (all of them, or only the ids given). Returns per-host results.
-  async function create(items, only) {
+  // ctx / mainDomain as for plan: an app whose address is a host made outside this page isn't given a second one.
+  async function create(items, only, ctx, mainDomain) {
     if (busy) throw new Error('A sync is already running');
     busy = true;
     try {
-      const { rows } = await plan(items);
+      const { rows } = await plan(items, mainDomain, ctx);
       const byId = new Map(items.map((i) => [i.id, i]));
       const results = [];
       for (const row of rows) {
@@ -303,7 +352,7 @@ module.exports = function createNpm(opts) {
   }
 
   return {
-    configured, forwardHost, plan, create, remove, rename, check, hosts: existing, matchOf, hostReaching,
+    configured, forwardHost, plan, create, remove, rename, check, hosts: existing, matchOf, ownerOf, adoptions,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

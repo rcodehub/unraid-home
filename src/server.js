@@ -161,6 +161,18 @@ function shortImage(image) {
 
 const truthy = (v) => /^(1|true|yes|on)$/i.test(v || '');
 
+// Where a container can be reached, for telling which container a proxy host forwards to (see npm.ownerOf).
+// Kept beside the scan, never sent to the page.
+function netOf(c) {
+  const ips = Object.values((c.NetworkSettings && c.NetworkSettings.Networks) || {}).map((n) => String((n && n.IPAddress) || '').toLowerCase()).filter(Boolean);
+  const ports = (c.Ports || []).filter((p) => !p.Type || p.Type === 'tcp');
+  return {
+    ips: [...new Set(ips)],
+    privatePorts: [...new Set(ports.map((p) => Number(p.PrivatePort)).filter(Boolean))],
+    publicPorts: [...new Set(ports.map((p) => Number(p.PublicPort)).filter(Boolean))],
+  };
+}
+
 function toApp(c) {
   const L = c.Labels || {};
   const id = ((c.Names && c.Names[0]) || c.Id.slice(0, 12)).replace(/^\//, '');
@@ -217,7 +229,7 @@ async function getApps() {
     inflight = dockerRequest('/containers/json?all=1')
       .then((list) => {
         const before = cache.apps;
-        cache = { at: Date.now(), apps: list.map(toApp), error: null };
+        cache = { at: Date.now(), apps: list.map(toApp), error: null, nets: new Map(list.map((c) => [toApp(c).id, netOf(c)])) };
         syncDetected(cache.apps);
         watchChanges(before, cache.apps);
       })
@@ -655,19 +667,20 @@ async function buildPayload(ctx) {
    * Unraid it is often the container's name and internal port, which this page cannot check). One typed in
    * by hand (or set by a label) always counts. Used for the remote view's tiles and the bookmarks file.
    */
+  /*
+   * An app whose own address has no proxy host, but which a host made outside this page forwards to
+   * (movies.example.com for plex), uses that host's address instead (npm.adoptions).
+   */
+  const have = npm.configured ? await npmHostsFresh() : null; // read once for both uses below
+  const adopted = await npmAdopted(have);
+  const adopt = (a) => (adopted.has(a.id)
+    ? { ...a, remoteUrl: adopted.get(a.id), ...(a.auto ? { auto: { ...a.auto, remoteUrl: adopted.get(a.id) } } : {}) } : a);
+  list = list.map(adopt);
   let proxied = null;
-  let selfHostUrl = ''; // this homepage's own proxy host when it has a name of its own (see npm plan)
   if (npm.configured && CFG.remoteOnlyProxied) {
-    const have = await npmHostsFresh();
     let byId = new Map();
     try { byId = new Map((await npmItems()).map((i) => [i.id, i])); } catch { /* Docker scan failed: nothing proven */ }
-    proxied = (a) => { const it = byId.get(a.id); return !!(have && it && npm.matchOf(it, have) !== 'new'); };
-    const me = [...byId.values()].find((i) => i.self);
-    if (have && me && npm.matchOf(me, have) === 'new') {
-      const h = npm.hostReaching(me, have);
-      const name = h && (h.domain_names || [])[0];
-      if (name) selfHostUrl = `https://${String(name).toLowerCase()}/`;
-    }
+    proxied = (a) => { const it = byId.get(a.id); return adopted.has(a.id) || !!(have && it && npm.matchOf(it, have) !== 'new'); };
   }
   const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
   let shownApps = list, shownLinks = links, shownGroups = groups, shownMissing = missing;
@@ -721,10 +734,10 @@ async function buildPayload(ctx) {
   let dashboard = null;
   if (!list.some((a) => a.self)) {
     const me = apps.find((a) => a.self);
-    const mine = me ? applySettings(me) : null;
+    const mine = me ? adopt(applySettings(me)) : null;
     dashboard = { name: settings.title || CFG.title, url: '', internet: '' };
     if (mine) {
-      if (!remote) { dashboard.url = mine.url || ''; dashboard.internet = selfHostUrl || (internetOk(mine) ? mine.remoteUrl : ''); }
+      if (!remote) { dashboard.url = mine.url || ''; dashboard.internet = internetOk(mine) ? mine.remoteUrl : ''; }
       else { const lan = lanAddress(mine.url); if (lan) dashboard.lanUrl = lan; }
     }
   }
@@ -867,7 +880,8 @@ function uptimeTargets() {
   loadSettings();
   const out = [];
   for (const a of (cache.apps || []).filter((x) => CFG.showSelf || !x.self).map(applySettings)) {
-    if (!a.hidden && a.state === 'running' && /^https?:\/\//i.test(a.remoteUrl || '')) out.push({ id: a.id, name: a.name, url: a.remoteUrl });
+    const url = adoptedUrls.get(a.id) || a.remoteUrl; // a host made outside this page stands in (npmAdopted)
+    if (!a.hidden && a.state === 'running' && /^https?:\/\//i.test(url || '')) out.push({ id: a.id, name: a.name, url });
   }
   for (const l of settings.links) {
     if (/^https?:\/\//i.test(l.remoteUrl || '') && l.remoteUrl !== '-') out.push({ id: l.id, name: l.name || l.id, url: l.remoteUrl });
@@ -924,10 +938,47 @@ async function npmItems() {
         ...(a.self ? { self: true } : {}),
         // Renamable on the Proxies page: only addresses made up from the main domain (not typed in or labelled).
         ...(a.remoteAuto ? { proxyName: e.proxyName || '', defaultName: defaultProxyName(a.id) } : {}),
+        // A host made outside this page that forwards here may stand in for the address (npm.adoptions):
+        // only for one made up from the main domain with the container's own name.
+        adoptable: !!a.remoteAuto && !e.proxyName,
       });
     } catch { /* unusable address: skip it */ }
   }
   return items.sort((x, y) => x.domain.localeCompare(y.domain));
+}
+
+// Every container (with or without a web address) and the server's own addresses, so a proxy host can be
+// traced to the container it forwards to (npm.ownerOf).
+function npmContext(items) {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const nets = cache.nets || new Map();
+  return {
+    containers: (cache.apps || []).map(applySettings).map((a) => ({ id: a.id, name: a.name, hidden: !!a.hidden, ...(nets.get(a.id) || {}), item: byId.get(a.id), ...(a.self ? { self: true } : {}) })),
+    serverHosts: [...new Set([npm.forwardHost, CFG.hostIp, lastLanHost].filter(Boolean).map((h) => String(h).toLowerCase()))],
+  };
+}
+
+/*
+ * Apps whose internet address is a host made outside this page (see npm.adoptions): Map(app id -> its
+ * address, e.g. https://movies.example.com/). Worked out with each page load from NPM's cached host list,
+ * and remembered for the internet uptime checks.
+ */
+let adoptedUrls = new Map();
+async function npmAdopted(have) {
+  if (!npm.configured) { adoptedUrls = new Map(); return adoptedUrls; }
+  if (!have) return adoptedUrls;
+  let items;
+  try { items = await npmItems(); } catch { return adoptedUrls; }
+  const out = new Map();
+  for (const [id, h] of npm.adoptions(items, have, npmContext(items), remoteDomain())) {
+    const it = items.find((i) => i.id === id);
+    const name = String((h.domain_names || [])[0] || '').toLowerCase();
+    if (it && name) {
+      out.set(id, `https://${name}/`);
+    }
+  }
+  adoptedUrls = out;
+  return out;
 }
 
 function npmReady() {
@@ -935,7 +986,7 @@ function npmReady() {
 }
 
 // The panel's view: every candidate, plus hosts under the main domain that no container claims.
-const npmPlan = async () => ({ ...(await npm.plan(await npmItems(), remoteDomain())), forwardHost: npm.forwardHost });
+const npmPlan = async () => { const items = await npmItems(); return { ...(await npm.plan(items, remoteDomain(), npmContext(items))), forwardHost: npm.forwardHost }; };
 
 /*
  * Automatic creation. A one-minute tick reads the settings each time, so turning it on or off, changing the
@@ -948,7 +999,7 @@ async function npmAutoSync() {
   try {
     const items = (await npmItems()).filter((i) => i.auto);
     if (!items.length) return;
-    const made = (await npm.create(items)).filter((r) => r.ok);
+    const made = (await npm.create(items, null, npmContext(items), remoteDomain())).filter((r) => r.ok);
     if (made.length) {
       events.add({ type: 'npm_created', detail: made.map((r) => r.domain).join(', ') });
       console.log(`npm sync: created ${made.length} proxy host(s) automatically: ${made.map((r) => r.domain).join(', ')}`);
@@ -1396,7 +1447,7 @@ async function handleApi(req, res, rawPath, ctx) {
       const undo = pool.filter((i) => i.off);
       for (const i of undo) delete entryFor(i.id).proxy;
       if (undo.length) await saveSettings();
-      const results = await npm.create(pool);
+      const results = await npm.create(pool, null, npmContext(items), remoteDomain());
       const madeNow = results.filter((r) => r.ok);
       if (madeNow.length) events.add({ type: 'npm_created', detail: madeNow.map((r) => r.domain).join(', ') });
       console.log(`npm sync: created ${madeNow.length}, failed ${results.length - madeNow.length} (from ${ctx.ip})`);
@@ -1423,12 +1474,13 @@ async function handleApi(req, res, rawPath, ctx) {
     const all = b.all === true;
     if (!all && !ids.length && !hostIds.length) throw new HttpError(400, 'Nothing to remove');
     try {
-      const p = await npm.plan(await npmItems(), remoteDomain());
+      const items = await npmItems();
+      const p = await npm.plan(items, remoteDomain(), npmContext(items));
       const allowed = new Map();
       for (const r of p.rows) {
         // Remove all never takes this homepage's own host: that would cut off the page you are using.
         if ((r.status === 'exists' || r.status === 'differs') && (all ? !r.self : ids.includes(r.id))) allowed.set(r.hostId, r);
-        if (r.status === 'orphan' && (all || hostIds.includes(r.hostId))) allowed.set(r.hostId, r);
+        if ((r.status === 'orphan' || r.status === 'linked') && (all ? !r.self : hostIds.includes(r.hostId))) allowed.set(r.hostId, r);
       }
       if (all && !allowed.size) throw new HttpError(400, 'There are no proxy hosts for your apps to remove.');
       if (!allowed.size) throw new HttpError(400, 'Nothing there can be removed from here: only the proxy host for one of your apps\' addresses, or one under your main domain that no container uses.');

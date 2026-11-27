@@ -306,15 +306,17 @@ test('proxy names: an app gets a friendlier address, and its proxy host can be r
   assert.ok((await names()).includes('plex.example.com')); // nothing changed
   await npmApi('DELETE', `/api/nginx/proxy-hosts/${foreign.id}`);
 
-  // Renamed without its host: the old host stays (listed as having no container), the new address is missing.
+  // Renamed without its host: the old host stays (listed as another address for plex), the new address is missing.
   r = await c('POST', '/api/npm/rename', { id: 'plex', name: 'movies', host: false });
   assert.equal(r.status, 200);
   assert.equal(r.json.renamedHost, false);
   assert.ok((await names()).includes('plex.example.com'));
   assert.equal(row(r.json, 'plex').status, 'new');
   assert.equal(row(r.json, 'plex').domain, 'movies.example.com');
-  const old = r.json.rows.find((x) => x.status === 'orphan' && x.domain === 'plex.example.com');
-  assert.ok(old, 'the old host is listed as having no container');
+  const old = r.json.rows.find((x) => x.status === 'linked' && x.domain === 'plex.example.com');
+  assert.ok(old && old.linkedTo === 'plex', 'the old host is listed as another address for plex');
+  // A name you chose is kept: the old host doesn't stand in for it.
+  assert.ok(!row(r.json, 'plex').adopted);
   assert.equal((await c('POST', '/api/npm/remove', { hosts: [old.hostId] })).status, 200);
 
   // An address typed in by hand has no automatic name to change.
@@ -1184,7 +1186,7 @@ test('the dashboard itself: first in the bookmarks, its own row on the Proxies p
   me = p.rows.find((r) => r.id === 'unraid-home');
   assert.equal(me.status, 'exists');
   assert.equal(me.domain, `dash.${domain}`);
-  assert.ok(!('defaultName' in me), 'its name is the host\'s own, so no Rename here');
+  assert.equal(me.adopted, true);
   assert.ok(!p.rows.some((r) => r.status === 'orphan' && r.domain.includes(`dash.${domain}`)));
   home = (await c('GET', '/api/home')).json;
   assert.equal(home.dashboard.internet, `https://dash.${domain}/`);
@@ -1261,4 +1263,61 @@ test('bookmarks extension: an update is noted when the homepage has a newer vers
   for (const d of [{ extension: { ...ext, version: '1.3.0' } }, { extension: { ...ext, version: '1.2.0' } }, {}]) assert.equal(await noteUpdate(d, 'http://x'), null);
   await setStatus({ ok: true, kind: 'ok', message: 'fine' });
   assert.equal(badge.text, '');
+});
+
+test('proxy hosts made outside the page are traced to their container, and stand in for its address', async () => {
+  const B = 'http://127.0.0.1:18669';
+  start('src/server.js', {
+    DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18669', CONFIG_DIR: path.join(tmp, 'linked'), AUTH: 'off',
+    REMOTE_DOMAIN: 'link.example.org', HOST_IP: '192.168.5.105',
+    NPM_URL: 'http://127.0.0.1:18605', NPM_USER: 'admin@example.com', NPM_PASSWORD: 'changeme',
+  });
+  await waitFor(`${B}/api/health`);
+  const c = client(B);
+  const tok = (await (await fetch('http://127.0.0.1:18605/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'admin@example.com', secret: 'changeme' }) })).json()).token;
+  const add = async (name, host, port) => assert.equal((await fetch('http://127.0.0.1:18605/api/nginx/proxy-hosts', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+    body: JSON.stringify({ domain_names: [`${name}.link.example.org`], forward_scheme: 'http', forward_host: host, forward_port: port }) })).status, 201);
+  await add('dash', '192.168.5.105', 3001);   // the server's address and grafana's published port
+  await add('tv', '172.17.0.3', 8989);        // sonarr's own bridge address and the port it listens on
+  await add('tv2', 'sonarr', 8989);           // sonarr by container name: a second address for it
+  await add('backup', '172.17.0.7', 9000);    // backup-worker: no published ports, no web address
+  await add('gone', '10.9.9.9', 80);          // nothing here
+  const plan = (await c('POST', '/api/npm/plan', {})).json;
+  const by = (d) => plan.rows.find((r) => r.domain === `${d}.link.example.org`);
+  // Its own address has no host, so the host of your own that forwards to it is its address.
+  assert.equal(plan.rows.find((r) => r.id === 'grafana').domain, 'dash.link.example.org');
+  assert.equal(by('dash').status, 'exists');
+  assert.equal(by('dash').adopted, true);
+  assert.equal(plan.rows.find((r) => r.id === 'sonarr').domain, 'tv.link.example.org'); // the oldest of its two
+  assert.deepEqual([by('tv2').status, by('tv2').linkedTo, by('tv2').name], ['linked', 'sonarr', 'sonarr']);
+  assert.match(by('tv2').detail, /Another address for sonarr.*tv\.link\.example\.org/);
+  assert.deepEqual([by('backup').status, by('backup').linkedTo], ['linked', 'backup-worker']);
+  assert.match(by('backup').detail, /no web address/);
+  assert.equal(by('gone').status, 'orphan');
+  assert.equal(plan.counts.orphan, 1);
+
+  // Tiles, the bookmarks list and the internet view use it.
+  const home = (await c('GET', '/api/home')).json;
+  const grafana = home.apps.find((a) => a.id === 'grafana');
+  assert.equal(grafana.remoteUrl, 'https://dash.link.example.org/');
+  assert.equal(grafana.internet, true);
+  assert.equal((await c('GET', '/api/bookmarks')).json.items.find((i) => i.id === 'sonarr').internet, 'https://tv.link.example.org/');
+
+  // Add all doesn't make a second host for an app that has one under another name.
+  assert.equal((await c('POST', '/api/npm/sync', {})).status, 200);
+  const names = async () => (await (await fetch('http://127.0.0.1:18605/__hosts')).json()).flatMap((h) => h.domain_names);
+  const now = await names();
+  assert.ok(!now.includes('grafana.link.example.org') && !now.includes('sonarr.link.example.org'), JSON.stringify(now));
+
+  // Once a host exists under its own name, that wins and the other becomes "another address".
+  await add('grafana', 'grafana', 3000);
+  const again = (await c('POST', '/api/npm/plan', {})).json;
+  assert.equal(again.rows.find((r) => r.id === 'grafana').domain, 'grafana.link.example.org');
+  assert.equal(again.rows.find((r) => r.domain === 'dash.link.example.org').status, 'linked');
+
+  // Linked hosts can be removed like ones with no container (Remove all tidies everything up here).
+  assert.equal((await c('POST', '/api/npm/remove', { hosts: [by('tv2').hostId] })).status, 200);
+  assert.ok(!(await names()).includes('tv2.link.example.org'));
+  assert.equal((await c('POST', '/api/npm/remove', { all: true })).status, 200);
+  assert.ok(!(await names()).some((d) => d.endsWith('.link.example.org')));
 });

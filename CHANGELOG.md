@@ -10,6 +10,7 @@ Added
 - **Firefox updates the extension by itself.** Its manifest names an update file, and the release workflow publishes `updates.json` (with the `.xpi`'s checksum) next to it, so an installed copy picks up a new version within a day, unsigned as it is.
 
 Changed
+- **Proxy hosts you made yourself are picked up.** The Proxies page now works out which container each host forwards to, from its forward address and port (the container's name, the container's own address, or the server's address and a port the container publishes), instead of only going by the host's name. A host under a name of your own that forwards to an app whose own address has no host becomes that app's address, used by tiles, bookmarks, the internet view and the uptime checks, and automatic creation no longer makes a second one. The others are listed as **other address** for their container (including containers with no web address) instead of "no container uses this address"; only hosts that lead to no container at all are still listed that way.
 - **The homepage on the Proxies page.** Its own container is now listed there, marked *this homepage*. A proxy host that forwards to it counts as its host whatever its name (`home.example.com`, say), so it's no longer offered for removal as one "no container uses", and its address becomes the dashboard's internet bookmark. Automatic creation and **Add all missing** never create a host for it (its own **Create** can), and **Remove all** leaves its host alone.
 
 ## 1.15.2 — 2026-11-26
