@@ -2,6 +2,14 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.16.0 — 2026-11-27
+
+Added
+- **A bookmark to the homepage itself.** The bookmarks file and the bookmarks extension (now 1.2.0) both put the dashboard first in the folder, named after the page title, above the apps and group folders (and at the top of each sub-folder with both kinds of address). Its tile stays off (`SHOW_SELF`); with the tile on, it's listed once, as an app. `GET /api/bookmarks` sends it as the first item, with `"dashboard": true`.
+
+Changed
+- **The homepage on the Proxies page.** Its own container is now listed there, marked *this homepage*. A proxy host that forwards to it counts as its host whatever its name (`home.example.com`, say), so it's no longer offered for removal as one "no container uses", and its address becomes the dashboard's internet bookmark. Automatic creation and **Add all missing** never create a host for it (its own **Create** can), and **Remove all** leaves its host alone.
+
 ## 1.15.2 — 2026-11-26
 
 *Versions 1.12.0 to 1.15.2: a browser extension that keeps your bookmarks up to date, a security overview, and address lookups.*

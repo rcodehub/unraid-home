@@ -84,16 +84,19 @@ function href(u) { try { return new URL(u).href; } catch { return ''; } }
 // The folder's contents as they should be: [{ title, url }] and [{ title, children }].
 function wanted(data, s) {
   const order = Array.isArray(data.groups) ? data.groups : [];
-  const items = data.items.filter((i) => s.hidden || !i.hidden);
+  // The dashboard itself (the homepage) goes first, at the top of the folder and of each sub-folder.
+  const dash = data.items.find((i) => i.dashboard);
+  const items = data.items.filter((i) => !i.dashboard && (s.hidden || !i.hidden));
   const byName = (a, b) => a.title.localeCompare(b.title);
   const section = (which) => {
+    const top = dash && /^https?:/.test(href(dash[which])) ? [{ title: String(dash.name), url: href(dash[which]) }] : [];
     const list = items.map((i) => ({ title: String(i.name), url: href(i[which]), group: String(i.group || 'Apps') })).filter((b) => /^https?:/.test(b.url));
-    if (!s.groups) return list.sort(byName).map(({ title, url }) => ({ title, url }));
+    if (!s.groups) return [...top, ...list.sort(byName).map(({ title, url }) => ({ title, url }))];
     const groups = [...new Set(list.map((b) => b.group))].sort((a, b) => {
       const x = order.indexOf(a), y = order.indexOf(b);
       return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y) || a.localeCompare(b);
     });
-    return groups.map((g) => ({ title: g, children: list.filter((b) => b.group === g).sort(byName).map(({ title, url }) => ({ title, url })) }));
+    return [...top, ...groups.map((g) => ({ title: g, children: list.filter((b) => b.group === g).sort(byName).map(({ title, url }) => ({ title, url })) }))];
   };
   if (s.which === 'both') {
     return [{ title: 'Home network', children: section('home') }, { title: 'Internet', children: section('internet') }].filter((f) => f.children.length);

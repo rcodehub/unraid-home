@@ -116,6 +116,11 @@ module.exports = function createNpm(opts) {
     return reaches(h, it) ? 'exists' : 'differs';
   }
 
+  // Any host that sends its traffic to this app, whatever its name (null if none).
+  function hostReaching(it, have) {
+    return [...new Set(have.values())].find((x) => reaches(x, it)) || null;
+  }
+
   // Does this host send its traffic to this app? Either to the address and published port the tile uses,
   // or to the container by name, which is how NPM is usually set up on a shared Docker network on Unraid
   // (sonarr:8989 rather than 192.168.5.105:18989). The internal port is not known here, so a host that
@@ -141,17 +146,30 @@ module.exports = function createNpm(opts) {
         id: it.id, name: it.name, domain: it.domain, target: `${it.scheme}://${it.host}:${it.port}`, status: 'new', detail: '',
         hidden: !!it.hidden, off: !!it.off, noAuto: !!it.noAuto, auto: !!it.auto,
         ...(it.defaultName !== undefined ? { proxyName: it.proxyName || '', defaultName: it.defaultName } : {}),
+        ...(it.self ? { self: true } : {}),
       };
       if (seen.has(it.domain)) { row.status = 'duplicate'; row.detail = 'Another container already wants this address'; return row; }
       seen.add(it.domain);
-      const h = have.get(it.domain);
+      let h = have.get(it.domain);
+      // This homepage is often reached at a name of your own choosing (home.example.com rather than
+      // unraid-home.example.com). A host that forwards to it is its host, whatever it is called, and not
+      // one "no container uses".
+      if (!h && it.self) {
+        h = hostReaching(it, have);
+        if (h) {
+          const names = (h.domain_names || []).map((x) => String(x).toLowerCase());
+          for (const n of names) seen.add(n);
+          row.domain = names[0] || row.domain;
+          delete row.proxyName; delete row.defaultName; // its name is the host's own; rename it in NPM
+        }
+      }
       if (h) {
         const same = reaches(h, it);
         row.status = same ? 'exists' : 'differs';
         row.hostId = h.id;
         if (Number(h.certificate_id) > 0) row.certificate = true;
         // Deleting a host deletes every name it answers for, so say which others would go with it.
-        const others = (h.domain_names || []).map((x) => String(x).toLowerCase()).filter((x) => x !== it.domain);
+        const others = (h.domain_names || []).map((x) => String(x).toLowerCase()).filter((x) => x !== row.domain);
         if (others.length) row.alsoServes = others;
         if (!same) {
           row.elsewhere = `${h.forward_scheme}://${h.forward_host}:${h.forward_port}`;
@@ -285,7 +303,7 @@ module.exports = function createNpm(opts) {
   }
 
   return {
-    configured, forwardHost, plan, create, remove, rename, check, hosts: existing, matchOf,
+    configured, forwardHost, plan, create, remove, rename, check, hosts: existing, matchOf, hostReaching,
     displayUrl: base ? base.origin + prefix : '',
   };
 };

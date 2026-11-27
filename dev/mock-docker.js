@@ -3,6 +3,7 @@
 // Usage: npm run mock   (in one terminal)   then   npm run dev   (in another)
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 
 const SOCK = process.env.MOCK_SOCK || '/tmp/mock-docker.sock';
 const ICON = (n) => `https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/${n}.png`;
@@ -47,6 +48,13 @@ const containers = [
     Id: '07'.repeat(32), Names: ['/redis'], Image: 'redis:7', State: 'running', Status: 'Up 5 days',
     HostConfig: { NetworkMode: 'bridge' }, Ports: [{ PrivatePort: 6379, Type: 'tcp' }],
     Labels: { 'homepage.hide': 'true' }, NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.8' } } },
+  },
+  { // This homepage itself: Docker sets a container's hostname to its short id, so it is found by that
+    Id: os.hostname() + '0'.repeat(52),
+    Names: ['/unraid-home'], Image: 'ghcr.io/rcodehub/unraid-home:latest', State: 'running', Status: 'Up 2 hours',
+    HostConfig: { NetworkMode: 'bridge' }, Ports: [{ IP: '0.0.0.0', PrivatePort: 8080, PublicPort: 8484, Type: 'tcp' }],
+    Labels: { 'net.unraid.docker.managed': 'dockerman', 'net.unraid.docker.webui': 'http://[IP]:[PORT:8080]/' },
+    NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.9' } } },
   },
 ];
 

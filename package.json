@@ -1,6 +1,6 @@
 {
   "name": "unraid-home",
-  "version": "1.15.2",
+  "version": "1.16.0",
   "description": "Self-populating homepage for Unraid: discovers Docker containers, with themes, alerts, uptime/update status, and Nginx Proxy Manager / Cloudflare Tunnel automation. Written entirely by AI (Claude); do your own security due diligence before exposing it",
   "main": "src/server.js",
   "private": true,

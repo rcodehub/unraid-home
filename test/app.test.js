@@ -151,7 +151,8 @@ test('Nginx Proxy Manager sync creates hosts once', async () => {
   const done = (await c('POST', '/api/npm/sync', {})).json;
   assert.ok(done.results.every((r) => r.ok));
   const again = (await c('POST', '/api/npm/plan', {})).json;
-  assert.equal(again.counts.new, 0);
+  // Everything but this homepage itself, which Add all leaves out (see the dashboard test).
+  assert.deepEqual(again.rows.filter((r) => r.status === 'new').map((r) => r.id), ['unraid-home']);
 });
 
 test('proxy hosts: hidden and unclaimed hosts are removable, remove all / add all, never auto-create and no proxy', async () => {
@@ -1124,4 +1125,87 @@ test('security overview, lockouts you can lift, and the paged activity log', asy
   // Not from outside.
   assert.equal((await c('GET', '/api/security/overview', undefined, from('203.0.113.9', 'US'))).status, 401);
   assert.equal((await c('GET', '/api/analytics/events', undefined, from('203.0.113.9', 'US'))).status, 401);
+});
+
+test('the dashboard itself: first in the bookmarks, its own row on the Proxies page, never added or removed in bulk', async () => {
+  const c = client(base('open'));
+  let home = (await c('GET', '/api/home')).json;
+  assert.ok(!home.apps.some((a) => a.id === 'unraid-home'), 'its tile is off by default');
+  assert.ok(home.dashboard && /^http:\/\/\[HOST\]:8484\/$/.test(home.dashboard.url), JSON.stringify(home.dashboard));
+  assert.equal(home.dashboard.name, home.title);
+  assert.equal(home.dashboard.internet, '', 'no proxy host yet, so no internet address');
+  let b = (await c('GET', '/api/bookmarks')).json;
+  assert.equal(b.items[0].dashboard, true);
+  assert.equal(b.items[0].name, home.title);
+  assert.match(b.items[0].home, /^http:\/\/[^/]+:8484\/$/);
+  assert.equal(b.items.filter((i) => i.dashboard).length, 1);
+
+  // Proxies page: listed as this homepage; neither the timer nor Add all missing creates it.
+  const mine = async () => (await c('POST', '/api/npm/plan', {})).json;
+  let p = await mine();
+  let me = p.rows.find((r) => r.id === 'unraid-home');
+  assert.ok(me && me.self === true && me.status === 'new' && me.auto === false, JSON.stringify(me));
+  assert.equal((await c('POST', '/api/npm/sync', {})).status, 200);
+  assert.equal((await mine()).rows.find((r) => r.id === 'unraid-home').status, 'new');
+
+  // A host of your own that forwards to it (by container name, as on Unraid) is its host, under its own
+  // name: not "no container uses this", and it is the dashboard's internet address.
+  const domain = me.domain.replace(/^unraid-home\./, '');
+  const tok = (await (await fetch('http://127.0.0.1:18605/api/tokens', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ identity: 'admin@example.com', secret: 'changeme' }) })).json()).token;
+  const made = await fetch('http://127.0.0.1:18605/api/nginx/proxy-hosts', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+    body: JSON.stringify({ domain_names: [`dash.${domain}`], forward_scheme: 'http', forward_host: 'unraid-home', forward_port: 8080 }) });
+  assert.equal(made.status, 201);
+  p = await mine();
+  me = p.rows.find((r) => r.id === 'unraid-home');
+  assert.equal(me.status, 'exists');
+  assert.equal(me.domain, `dash.${domain}`);
+  assert.ok(!('defaultName' in me), 'its name is the host\'s own, so no Rename here');
+  assert.ok(!p.rows.some((r) => r.status === 'orphan' && r.domain.includes(`dash.${domain}`)));
+  home = (await c('GET', '/api/home')).json;
+  assert.equal(home.dashboard.internet, `https://dash.${domain}/`);
+  b = (await c('GET', '/api/bookmarks')).json;
+  assert.equal(b.items[0].internet, `https://dash.${domain}/`);
+
+  // Remove all leaves it alone; removing it by itself works.
+  const hosts = async () => (await (await fetch('http://127.0.0.1:18605/__hosts')).json()).map((h) => h.domain_names[0]);
+  const all = await c('POST', '/api/npm/remove', { all: true });
+  assert.ok(all.status === 200 || all.status === 400, all.text);
+  assert.ok((await hosts()).includes(`dash.${domain}`));
+  assert.equal((await c('POST', '/api/npm/remove', { ids: ['unraid-home'] })).status, 200);
+  assert.ok(!(await hosts()).includes(`dash.${domain}`));
+
+  // With its tile shown it is an app like the others, and not listed twice.
+  assert.equal((await c('PUT', '/api/options', { SHOW_SELF: true })).status, 200);
+  home = (await c('GET', '/api/home')).json;
+  assert.ok(home.apps.some((a) => a.id === 'unraid-home'));
+  assert.equal(home.dashboard, null);
+  b = (await c('GET', '/api/bookmarks')).json;
+  assert.equal(b.items.filter((i) => i.id === 'unraid-home' || i.dashboard).length, 1);
+  assert.equal((await c('PUT', '/api/options', { SHOW_SELF: false })).status, 200);
+});
+
+test('bookmarks extension: the dashboard goes at the top of the folder and of each sub-folder', () => {
+  const vm = require('node:vm');
+  const box = { chrome: {}, URL };
+  vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.wanted = wanted;`, box);
+  const data = {
+    groups: ['Media', 'Tools'],
+    items: [
+      { id: 'sonarr', name: 'Sonarr', group: 'Media', hidden: false, home: 'http://10.0.0.2:8989/', internet: 'https://sonarr.example.com/' },
+      { id: 'grafana', name: 'Grafana', group: 'Tools', hidden: false, home: 'http://10.0.0.2:3001/', internet: '' },
+      { id: '', dashboard: true, name: 'Server Home', group: '', hidden: false, home: 'http://10.0.0.2:8484/', internet: '' },
+    ],
+  };
+  const plain = (x) => JSON.parse(JSON.stringify(x));
+  assert.deepEqual(plain(box.wanted(data, { which: 'home', groups: true, hidden: false })), [
+    { title: 'Server Home', url: 'http://10.0.0.2:8484/' },
+    { title: 'Media', children: [{ title: 'Sonarr', url: 'http://10.0.0.2:8989/' }] },
+    { title: 'Tools', children: [{ title: 'Grafana', url: 'http://10.0.0.2:3001/' }] },
+  ]);
+  assert.deepEqual(plain(box.wanted(data, { which: 'home', groups: false, hidden: false })).map((b) => b.title), ['Server Home', 'Grafana', 'Sonarr']);
+  // No internet address for it: it is simply left out of the Internet folder.
+  const both = plain(box.wanted(data, { which: 'both', groups: false, hidden: false }));
+  assert.deepEqual(both.map((f) => [f.title, f.children.map((b) => b.title)]), [['Home network', ['Server Home', 'Grafana', 'Sonarr']], ['Internet', ['Sonarr']]]);
+  data.items[2].internet = 'https://dash.example.com/';
+  assert.equal(plain(box.wanted(data, { which: 'internet', groups: true, hidden: false }))[0].url, 'https://dash.example.com/');
 });

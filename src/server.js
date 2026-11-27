@@ -506,7 +506,6 @@ function syncDetected(apps) {
   let changed = false;
   const now = new Date().toISOString();
   for (const a of apps) {
-    if (a.self && !CFG.showSelf) continue;
     const isNew = !settings.apps[a.id];
     const e = entryFor(a.id);
     if (!e.firstSeen) { e.firstSeen = now; changed = true; }
@@ -657,11 +656,18 @@ async function buildPayload(ctx) {
    * by hand (or set by a label) always counts. Used for the remote view's tiles and the bookmarks file.
    */
   let proxied = null;
+  let selfHostUrl = ''; // this homepage's own proxy host when it has a name of its own (see npm plan)
   if (npm.configured && CFG.remoteOnlyProxied) {
     const have = await npmHostsFresh();
     let byId = new Map();
     try { byId = new Map((await npmItems()).map((i) => [i.id, i])); } catch { /* Docker scan failed: nothing proven */ }
     proxied = (a) => { const it = byId.get(a.id); return !!(have && it && npm.matchOf(it, have) !== 'new'); };
+    const me = [...byId.values()].find((i) => i.self);
+    if (have && me && npm.matchOf(me, have) === 'new') {
+      const h = npm.hostReaching(me, have);
+      const name = h && (h.domain_names || [])[0];
+      if (name) selfHostUrl = `https://${String(name).toLowerCase()}/`;
+    }
   }
   const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
   let shownApps = list, shownLinks = links, shownGroups = groups, shownMissing = missing;
@@ -670,6 +676,7 @@ async function buildPayload(ctx) {
     shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id), internet: !!l.remoteUrl }));
   }
   let remoteLinks = null;
+  let lanAddress = () => ''; // over the internet, signed in: an app's home-network address
   if (remote) {
     /*
      * Over the internet only tiles with a Remote URL appear, and they link to that address, so the payload
@@ -687,6 +694,7 @@ async function buildPayload(ctx) {
       const v = u.replace(/\[HOST\]/gi, h);
       return /^https?:\/\//i.test(v) ? v : '';
     };
+    lanAddress = lanOf;
     const slim = (x, internet) => ({
       id: x.id, name: x.name, url: internet ? x.remoteUrl : '', pinned: !!x.pinned, icon: x.icon, group: x.group,
       description: x.description || '', summary: x.summary || '', state: x.state, status: '',
@@ -702,7 +710,27 @@ async function buildPayload(ctx) {
     shownGroups = groups.filter((g) => used.has(g));
   }
 
+  /*
+   * This homepage itself, for the bookmarks file and the bookmarks extension: its tile is normally off
+   * (SHOW_SELF), but a bookmark to the dashboard is the first one you want. Left out when its tile is shown,
+   * since it is then an app like the others.
+   *   url       its home-network address, with [HOST] like the tiles ('' if this isn't running in Docker)
+   *   internet  its internet address, when that really works
+   *   lanUrl    over the internet, signed in: its home-network address
+   */
+  let dashboard = null;
+  if (!list.some((a) => a.self)) {
+    const me = apps.find((a) => a.self);
+    const mine = me ? applySettings(me) : null;
+    dashboard = { name: settings.title || CFG.title, url: '', internet: '' };
+    if (mine) {
+      if (!remote) { dashboard.url = mine.url || ''; dashboard.internet = selfHostUrl || (internetOk(mine) ? mine.remoteUrl : ''); }
+      else { const lan = lanAddress(mine.url); if (lan) dashboard.lanUrl = lan; }
+    }
+  }
+
   return {
+    dashboard,
     title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
     version: remote ? '' : VERSION, extension: !remote && extensionAvailable(),
     clock: { style: CFG.clock, face: CFG.clockFace, h24: CFG.clock24h, seconds: CFG.clockSeconds, date: CFG.clockDate },
@@ -873,7 +901,9 @@ async function npmItems() {
   const fwd = npm.forwardHost || 'localhost';
   const since = Date.parse(settings.npmAutoSince || '') || 0;
   const items = [];
-  for (const a of apps.filter((x) => CFG.showSelf || !x.self).map(applySettings)) {
+  // This homepage is included even when its own tile is off: it is reached through its proxy host too, and
+  // without it that host would look like one no container uses (and be offered for removal).
+  for (const a of apps.map(applySettings)) {
     if (!a.remoteUrl || !a.url) continue;
     try {
       const r = new URL(a.remoteUrl);
@@ -887,7 +917,10 @@ async function npmItems() {
       items.push({
         id: a.id, name: a.name, domain: r.hostname.toLowerCase(), scheme: l.protocol.slice(0, -1),
         host: l.hostname, port: Number(l.port) || (l.protocol === 'https:' ? 443 : 80),
-        hidden: !!a.hidden, off, noAuto, auto: !a.hidden && !off && !noAuto && inScope,
+        // This homepage is never given a host automatically or by Add all missing (that would put it on the
+        // internet unasked); its own Create button still can.
+        hidden: !!a.hidden, off, noAuto, auto: !a.self && !a.hidden && !off && !noAuto && inScope,
+        ...(a.self ? { self: true } : {}),
         // Renamable on the Proxies page: only addresses made up from the main domain (not typed in or labelled).
         ...(a.remoteAuto ? { proxyName: e.proxyName || '', defaultName: defaultProxyName(a.id) } : {}),
       });
@@ -1156,6 +1189,14 @@ async function handleApi(req, res, rawPath, ctx) {
       home: http(String(i.url || '').replace(/\[HOST\]/gi, host)),
       internet: i.internet ? http(i.remoteUrl) : '',
     })).filter((i) => i.home || i.internet);
+    // The dashboard itself, first ("dashboard": true; the extension puts it at the top of the folder). Its
+    // home address falls back to the one this list was asked on, which is the homepage by definition.
+    if (d.dashboard) {
+      const hostPort = String(req.headers.host || '').toLowerCase();
+      const here = /^([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(hostPort) ? `http${ctx.ci && ctx.ci.secure ? 's' : ''}://${hostPort}/` : '';
+      const home = http(String(d.dashboard.url || '').replace(/\[HOST\]/gi, host)) || here;
+      if (home || d.dashboard.internet) items.unshift({ id: '', dashboard: true, name: d.dashboard.name, group: '', hidden: false, home, internet: http(d.dashboard.internet) });
+    }
     return send(res, 200, { title: d.title, groups: d.groups, items, error: d.error || null, at: new Date().toISOString() });
   }
 
@@ -1345,7 +1386,8 @@ async function handleApi(req, res, rawPath, ctx) {
       if (rawPath === '/api/npm/plan') return send(res, 200, await npmPlan());
       const items = await npmItems();
       const only = Array.isArray(b.ids) ? new Set(b.ids.filter((x) => typeof x === 'string')) : null;
-      const pool = only ? items.filter((i) => only.has(i.id)) : items.filter((i) => !i.hidden && !i.off);
+      // Add all leaves this homepage out (putting it on the internet is a choice of its own): Create still can.
+      const pool = only ? items.filter((i) => only.has(i.id)) : items.filter((i) => !i.hidden && !i.off && !i.self);
       const undo = pool.filter((i) => i.off);
       for (const i of undo) delete entryFor(i.id).proxy;
       if (undo.length) await saveSettings();
@@ -1379,7 +1421,8 @@ async function handleApi(req, res, rawPath, ctx) {
       const p = await npm.plan(await npmItems(), remoteDomain());
       const allowed = new Map();
       for (const r of p.rows) {
-        if ((r.status === 'exists' || r.status === 'differs') && (all || ids.includes(r.id))) allowed.set(r.hostId, r);
+        // Remove all never takes this homepage's own host: that would cut off the page you are using.
+        if ((r.status === 'exists' || r.status === 'differs') && (all ? !r.self : ids.includes(r.id))) allowed.set(r.hostId, r);
         if (r.status === 'orphan' && (all || hostIds.includes(r.hostId))) allowed.set(r.hostId, r);
       }
       if (all && !allowed.size) throw new HttpError(400, 'There are no proxy hosts for your apps to remove.');

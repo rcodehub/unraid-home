@@ -578,7 +578,7 @@ function npmRow(r, n, failed, made) {
   } else row.append(el('span', 'npm-pad'));
 
   const main = el('div', 'npm-main');
-  main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}${r.proxyName ? `  ·  renamed from ${r.defaultName}` : ''}`));
+  main.append(el('div', 'npm-domain', r.domain), el('div', 'npm-target', `→ ${r.target}${r.name ? `  ·  ${r.name}` : ''}${r.self ? '  ·  this homepage' : ''}${r.proxyName ? `  ·  renamed from ${r.defaultName}` : ''}`));
   const renaming = npmState.renaming && npmState.renaming.id === r.id;
   const note = (t, cls) => main.append(el('div', `npm-note${cls ? ` ${cls}` : ''}`, t));
   if (failed.get(r.id)) note(failed.get(r.id), 'bad');
@@ -589,7 +589,8 @@ function npmRow(r, n, failed, made) {
   if (r.status === 'orphan') note(r.detail, 'bad');
   else if (r.detail) note(r.detail);
   if (r.alsoServes && r.alsoServes.length) note(`This proxy host also answers for ${r.alsoServes.join(', ')}. Removing it removes ${r.alsoServes.length === 1 ? 'that address' : 'those addresses'} too.`, 'info');
-  if (r.noAuto && !r.off && r.status === 'new') note('Never created automatically. Create or Add all missing still can.', 'info');
+  if (r.self && r.status === 'new' && !r.off) note('This homepage itself. It is never created automatically or by Add all missing; Create puts it on the internet at this address (it still asks for the password there).', 'info');
+  else if (r.noAuto && !r.off && r.status === 'new') note('Never created automatically. Create or Add all missing still can.', 'info');
   if (r.status === 'new' && r.auto && n.auto) note('Will be created automatically at the next check.', 'info');
 
   const acts = el('div', 'npm-acts');
@@ -597,6 +598,7 @@ function npmRow(r, n, failed, made) {
     main.append(npmRenameBox(r, n));
   } else if (npmState.confirm === r.id) {
     // A host that points elsewhere probably serves something else of yours: say exactly what stops working.
+    if (r.self) note(`This is the homepage itself: removing its host means ${r.domain} no longer opens this page from the internet (your home network is unaffected).`, 'bad');
     if (r.status === 'differs') note(`Removing it stops ${r.domain} reaching ${r.elsewhere || 'where it points now'}${r.alsoServes && r.alsoServes.length ? `, and removes ${r.alsoServes.join(', ')} as well` : ''}. ${r.name} is set to never auto-create afterwards; use Create to give it its own host.`, 'bad');
     acts.append(el('span', 'npm-ask', r.status === 'differs' ? 'Delete it anyway?' : 'Delete from NPM?'));
     acts.append(npmButton('Remove', 'danger', () => npmCall('remove', r.status === 'orphan' ? { hosts: [r.hostId] } : { ids: [r.id] })));
@@ -624,7 +626,8 @@ function npmRow(r, n, failed, made) {
       acts.append(b);
     }
     // Per app: may automatic creation make this one? Off still lets Create and Add all missing make it.
-    if ((r.status === 'new' || r.status === 'exists' || r.status === 'differs') && !r.off) {
+    // (Not for this homepage: it is never created automatically, see the note on its row.)
+    if ((r.status === 'new' || r.status === 'exists' || r.status === 'differs') && !r.off && !r.self) {
       const lab = el('label', 'px-autotoggle');
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = !r.noAuto; cb.disabled = npmState.busy;
       cb.setAttribute('aria-label', `Create ${r.domain} automatically`);
@@ -727,8 +730,9 @@ function proxiesPage(d) {
   bar.append(check);
   // Add all: every missing host for an app on the homepage that is not set to no proxy (the server works
   // the list out again). Remove all: every host this page can remove, after a confirmation listing them.
-  const addable = p ? p.rows.filter((r) => r.status === 'new' && !r.off && !r.hidden) : [];
-  const removable = p ? p.rows.filter((r) => r.status === 'exists' || r.status === 'differs' || r.status === 'orphan') : [];
+  // This homepage's own row is in neither: putting it on the internet, or taking it off, is a choice of its own.
+  const addable = p ? p.rows.filter((r) => r.status === 'new' && !r.off && !r.hidden && !r.self) : [];
+  const removable = p ? p.rows.filter((r) => !r.self && (r.status === 'exists' || r.status === 'differs' || r.status === 'orphan')) : [];
   if (p && p.rows.some((r) => r.status === 'new' && !r.off)) {
     const go = el('button', 'btn primary', `Create ${npmState.picked.size} selected`);
     go.type = 'button'; go.disabled = npmState.busy || !npmState.picked.size;

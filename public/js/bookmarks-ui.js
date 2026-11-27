@@ -18,12 +18,27 @@ const bmSave = () => { try { localStorage.setItem(BM_KEY, JSON.stringify(bmState
 const bmEsc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const bmHttp = (u) => (/^https?:\/\/[^\s]+$/i.test(u || '') ? u : '');
 
+/*
+ * The dashboard itself: this page. Its tile is normally off, but it's the bookmark you want most, so it goes
+ * first, at the top of the folder (and of each sub-folder). The server sends its addresses; what this page
+ * was opened on fills any gap: on the home network that is its home address, over the internet its internet one.
+ */
+function bmDashboard() {
+  const d = state.data;
+  if (!d || !d.dashboard) return null;
+  const here = new URL('./', location.href).href;
+  const home = d.remote ? bmHttp(d.dashboard.lanUrl || '') : (bmHttp(resolveHost(d.dashboard.url || '')) || here);
+  const internet = d.remote ? here : bmHttp(d.dashboard.internet || '');
+  return { name: d.dashboard.name || d.title || 'Server Home', dashboard: true, hasRemote: !!internet, group: '', hidden: false, home, internet };
+}
+
 // Every app and link with its home-network and internet address (either may be blank).
 function bmItems() {
   const d = state.data;
   if (!d) return [];
   const all = [...d.apps, ...d.links];
-  return all.map((i) => ({
+  const dash = bmDashboard();
+  return (dash ? [dash] : []).concat(all.map((i) => ({
     name: i.name || i.id,
     hasRemote: d.remote ? !!i.url : !!i.remoteUrl, // has an internet address at all, working or not
     group: i.group || 'Apps',
@@ -32,7 +47,7 @@ function bmItems() {
     // Over the internet it was given the internet address as url, and (signed in) the LAN one as lanUrl.
     home: bmHttp(d.remote ? (i.lanUrl || '') : resolveHost(i.url || '')),
     internet: i.internet ? bmHttp(d.remote ? i.url : i.remoteUrl) : '',
-  }));
+  })));
 }
 
 // One kind of address, grouped the way the page groups them: [[group, [{name, url}]]].
@@ -40,7 +55,7 @@ function bmCollect(which) {
   const order = (state.data && state.data.groups) || [];
   const byGroup = new Map();
   for (const i of bmItems()) {
-    if (i.hidden && !bmState.hidden) continue;
+    if (i.dashboard || (i.hidden && !bmState.hidden)) continue; // the dashboard goes on top, see bmFile
     const url = i[which];
     if (!url) continue;
     if (!byGroup.has(i.group)) byGroup.set(i.group, []);
@@ -64,10 +79,13 @@ function bmFile() {
   };
   const links = (list, depth) => { for (const b of list) lines.push(`${pad(depth)}<DT><A HREF="${bmEsc(b.url)}" ADD_DATE="${now}">${bmEsc(b.name)}</A>`); };
   const section = (which, depth) => {
+    const dash = bmDashboard();
+    let top = 0;
+    if (dash && dash[which]) { links([{ name: dash.name, url: dash[which] }], depth); top = 1; }
     const groups = bmCollect(which);
     if (bmState.groups) for (const [g, list] of groups) folder(g, depth, (dd) => links(list, dd));
     else links(groups.flatMap(([, list]) => list).sort((a, b) => a.name.localeCompare(b.name)), depth);
-    return groups.reduce((n, [, list]) => n + list.length, 0);
+    return top + groups.reduce((n, [, list]) => n + list.length, 0);
   };
   let count = 0;
   const name = (bmState.folder || '').trim() || 'Server';
