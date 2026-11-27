@@ -23,6 +23,9 @@ p { margin: 0; }
 .status.ok { border-left: 4px solid var(--ok); }
 .status.away { border-left: 4px solid var(--muted); }
 .status.setup, .status.error { border-left: 4px solid var(--bad); }
+.status.update { border-left: 4px solid #1c7ed6; }
+.status.update p { margin: 0 0 6px; }
+.status.update .row { margin-top: 4px; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 /* Popup */

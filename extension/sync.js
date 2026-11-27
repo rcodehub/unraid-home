@@ -47,6 +47,18 @@ function cleanUrl(raw) {
 // Chrome treats a port-less pattern as every port), so this is the narrowest one both understand.
 const originPattern = (url) => { const u = new URL(url); return `${u.protocol}//${u.hostname}/*`; };
 
+// Which browser this is, and this extension's version: sent along when syncing, so the homepage can say
+// which installs are out of date.
+const BROWSER = api.runtime.getURL('').startsWith('moz-extension:') ? 'firefox' : 'chrome';
+const MY_VERSION = api.runtime.getManifest().version;
+
+// 1.2.0 vs 1.10.0, number by number: < 0, 0 or > 0.
+function compareVersions(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+
 class SyncError extends Error {
   constructor(message, kind) { super(message); this.kind = kind; } // kind: 'away' | 'setup' | 'error'
 }
@@ -61,7 +73,7 @@ async function fetchList(s) {
   const timer = setTimeout(() => ctl.abort(), 10000);
   let r;
   try {
-    r = await fetch(`${base}/api/bookmarks`, { credentials: 'include', cache: 'no-store', signal: ctl.signal, headers: { Accept: 'application/json' } });
+    r = await fetch(`${base}/api/bookmarks?ext=${encodeURIComponent(MY_VERSION)}&browser=${BROWSER}`, { credentials: 'include', cache: 'no-store', signal: ctl.signal, headers: { Accept: 'application/json' } });
   } catch (e) {
     const why = e && e.name === 'AbortError' ? 'it didn\'t answer within 10 seconds' : 'no connection';
     throw new SyncError(`Couldn't reach your homepage at ${base} (${why}). Away from home, or is the server off? Nothing was changed.`, 'away');
@@ -179,12 +191,28 @@ async function reconcile(parentId, want, st) {
   }
 }
 
+/*
+ * A newer version waiting on the homepage: { version, url } (the download for this browser), or null.
+ * Remembered from the last sync that reached the homepage.
+ */
+async function noteUpdate(data, base) {
+  const e = data && data.extension;
+  const update = e && /^[\d.]+$/.test(String(e.version)) && compareVersions(e.version, MY_VERSION) > 0
+    ? { version: String(e.version), url: `${base}${BROWSER === 'firefox' ? e.xpi : e.zip}` } : null;
+  await api.storage.local.set({ update });
+  return update;
+}
+
+// The badge: "!" (red) when something needs fixing, otherwise "↑" (blue) when an update is waiting.
 async function setStatus(status) {
   await api.storage.local.set({ status });
   try {
     const bad = status.kind === 'error' || status.kind === 'setup';
-    await api.action.setBadgeText({ text: bad ? '!' : '' });
+    const { update } = await api.storage.local.get('update');
+    await api.action.setBadgeText({ text: bad ? '!' : update ? '↑' : '' });
     if (bad) await api.action.setBadgeBackgroundColor({ color: '#d33' });
+    else if (update) await api.action.setBadgeBackgroundColor({ color: '#1c7ed6' });
+    if (!bad) await api.action.setTitle({ title: update ? `Unraid Home Bookmarks: version ${update.version} is available` : 'Unraid Home Bookmarks' });
   } catch { /* no badge here */ }
   return status;
 }
@@ -202,6 +230,7 @@ async function runSync() {
   const prev = (await api.storage.local.get('status')).status || {};
   try {
     const data = await fetchList(s);
+    await noteUpdate(data, cleanUrl(s.url));
     const want = wanted(data, s);
     const links = countLinks(want);
     if (!links) {

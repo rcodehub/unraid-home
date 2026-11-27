@@ -6,6 +6,8 @@ Newest first. Changes are grouped by release date: each heading names the last v
 
 Added
 - **A bookmark to the homepage itself.** The bookmarks file and the bookmarks extension (now 1.2.0) both put the dashboard first in the folder, named after the page title, above the apps and group folders (and at the top of each sub-folder with both kinds of address). Its tile stays off (`SHOW_SELF`); with the tile on, it's listed once, as an app. `GET /api/bookmarks` sends it as the first item, with `"dashboard": true`.
+- **Extension update notices.** When your homepage carries a newer extension than the one installed, the extension's toolbar button shows a blue **↑** and its window says how to update, with a download button. Each sync also reports the installed version, so the link at the bottom of the dashboard reads *Bookmarks extension 1.x: update available* when a browser on your network is behind, and the Bookmarks window says how to update it. `GET /api/bookmarks` now includes the homepage's extension version and download paths.
+- **Firefox updates the extension by itself.** Its manifest names an update file, and the release workflow publishes `updates.json` (with the `.xpi`'s checksum) next to it, so an installed copy picks up a new version within a day, unsigned as it is.
 
 Changed
 - **The homepage on the Proxies page.** Its own container is now listed there, marked *this homepage*. A proxy host that forwards to it counts as its host whatever its name (`home.example.com`, say), so it's no longer offered for removal as one "no container uses", and its address becomes the dashboard's internet bookmark. Automatic creation and **Add all missing** never create a host for it (its own **Create** can), and **Remove all** leaves its host alone.

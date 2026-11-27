@@ -3,8 +3,10 @@ name: Package the bookmarks extension
 # Every push to main that changes extension/ zips it and publishes the zip on the
 # "bookmarks-extension" release, replacing the previous one. The README links to
 #   https://github.com/<owner>/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip
-# which therefore always gives the newest extension. It can also be run by hand from the
-# Actions tab (Run workflow). Uses only the built-in GITHUB_TOKEN.
+# which therefore always gives the newest extension. It also publishes updates.json, the file
+# Firefox checks once a day (the update_url in manifest.firefox.json) to update the extension by
+# itself. It can also be run by hand from the Actions tab (Run workflow). Uses only the built-in
+# GITHUB_TOKEN.
 
 on:
   push:
@@ -39,14 +41,29 @@ jobs:
           unzip -l unraid-home-bookmarks.zip
           unzip -l unraid-home-bookmarks.xpi
 
+      - name: Write Firefox's update file (newest version, where to get it, and its checksum)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          xpi = 'unraid-home-bookmarks.xpi'
+          gecko = json.load(open('extension/manifest.firefox.json'))['browser_specific_settings']['gecko']
+          link = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/bookmarks-extension/{xpi}"
+          sha = hashlib.sha256(open(xpi, 'rb').read()).hexdigest()
+          update = {'version': os.environ['VERSION'], 'update_link': link, 'update_hash': f'sha256:{sha}'}
+          if gecko.get('strict_min_version'):
+              update['applications'] = {'gecko': {'strict_min_version': gecko['strict_min_version']}}
+          json.dump({'addons': {gecko['id']: {'updates': [update]}}}, open('updates.json', 'w'), indent=2)
+          PY
+          cat updates.json
+
       - name: Publish it on the bookmarks-extension release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="Unraid Home Bookmarks browser extension ${VERSION}. unraid-home-bookmarks.zip is for Chrome, Edge and Brave: unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. unraid-home-bookmarks.xpi is for Firefox (unsigned: Developer Edition, Nightly or ESR with xpinstall.signatures.required set to false, or temporarily from about:debugging). See Bookmarks extension in the README. Built from ${GITHUB_SHA::7}."
+          NOTES="Unraid Home Bookmarks browser extension ${VERSION}. unraid-home-bookmarks.zip is for Chrome, Edge and Brave: unzip it, then in chrome://extensions turn on Developer mode, click Load unpacked and choose the unraid-home-bookmarks folder. unraid-home-bookmarks.xpi is for Firefox (unsigned: Developer Edition, Nightly or ESR with xpinstall.signatures.required set to false, or temporarily from about:debugging); once installed, Firefox updates it by itself from updates.json. See Bookmarks extension in the README. Built from ${GITHUB_SHA::7}."
           if gh release view bookmarks-extension >/dev/null 2>&1; then
-            gh release upload bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi --clobber
+            gh release upload bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi updates.json --clobber
             gh release edit bookmarks-extension --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false
           else
-            gh release create bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false --target "$GITHUB_SHA"
+            gh release create bookmarks-extension unraid-home-bookmarks.zip unraid-home-bookmarks.xpi updates.json --title "Bookmarks extension ${VERSION}" --notes "$NOTES" --latest=false --target "$GITHUB_SHA"
           fi

@@ -733,6 +733,7 @@ async function buildPayload(ctx) {
     dashboard,
     title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
     version: remote ? '' : VERSION, extension: !remote && extensionAvailable(),
+    extensionVersion: remote ? '' : EXT_VERSION, extensionUpdates: remote ? [] : extensionUpdates(),
     clock: { style: CFG.clock, face: CFG.clockFace, h24: CFG.clock24h, seconds: CFG.clockSeconds, date: CFG.clockDate },
     remoteDomain: remote ? '' : settings.remoteDomain, remoteDomainDefault: remote ? '' : cleanDomain(CFG.remoteDomain),
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
@@ -1179,6 +1180,7 @@ async function handleApi(req, res, rawPath, ctx) {
   if (rawPath === '/api/bookmarks' && m === 'GET') {
     if (ctx.remote) throw new HttpError(403, 'Bookmark sync only works on your home network');
     rememberLanHost(req.headers.host);
+    noteExtension(new URL(req.url, 'http://x').searchParams, ctx.ip);
     const d = await buildPayload(ctx);
     const asked = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '').replace(/^(?![a-z0-9.-]+$|[0-9a-f:.]+$).*$/, '');
     let host = d.hostIp || asked;
@@ -1197,7 +1199,10 @@ async function handleApi(req, res, rawPath, ctx) {
       const home = http(String(d.dashboard.url || '').replace(/\[HOST\]/gi, host)) || here;
       if (home || d.dashboard.internet) items.unshift({ id: '', dashboard: true, name: d.dashboard.name, group: '', hidden: false, home, internet: http(d.dashboard.internet) });
     }
-    return send(res, 200, { title: d.title, groups: d.groups, items, error: d.error || null, at: new Date().toISOString() });
+    // The extension this homepage carries, so an older install can say an update is waiting (and where).
+    const extension = extensionAvailable() && EXT_VERSION
+      ? { version: EXT_VERSION, zip: '/downloads/unraid-home-bookmarks.zip', xpi: '/downloads/unraid-home-bookmarks.xpi' } : null;
+    return send(res, 200, { title: d.title, groups: d.groups, items, extension, error: d.error || null, at: new Date().toISOString() });
   }
 
   /*
@@ -1966,6 +1971,37 @@ const EXTENSION_FILES = {
 const extensionBuilt = {};
 function extensionAvailable() {
   try { return fs.statSync(path.join(EXTENSION_DIR, 'manifest.json')).isFile(); } catch { return false; }
+}
+// The version of the extension this image carries ('' if it carries none).
+const EXT_VERSION = (() => { try { return String(JSON.parse(fs.readFileSync(path.join(EXTENSION_DIR, 'manifest.json'), 'utf8')).version || ''); } catch { return ''; } })();
+// 1.2.0 vs 1.10.0, number by number: < 0, 0 or > 0.
+function compareVersions(a, b) {
+  const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; }
+  return 0;
+}
+
+/*
+ * Installed extensions, as they report themselves when they sync (?ext=1.2.0&browser=firefox on
+ * /api/bookmarks): one entry per browser and address, so the page can say when one is out of date.
+ * Kept in memory only: each install syncs every few minutes, so the list fills again soon after a restart.
+ */
+const extensionsSeen = new Map();
+function noteExtension(query, ip) {
+  const version = String(query.get('ext') || '');
+  const browser = String(query.get('browser') || '');
+  if (!/^\d{1,4}(\.\d{1,4}){0,3}$/.test(version) || !['chrome', 'firefox'].includes(browser)) return;
+  const key = `${browser}|${ip}`;
+  extensionsSeen.delete(key);
+  extensionsSeen.set(key, { browser, version, ip: String(ip || ''), at: Date.now() });
+  while (extensionsSeen.size > 50) extensionsSeen.delete(extensionsSeen.keys().next().value);
+}
+// Installs seen in the last two weeks that are older than the extension this image carries.
+function extensionUpdates() {
+  if (!EXT_VERSION) return [];
+  const since = Date.now() - 14 * 86400e3;
+  return [...extensionsSeen.values()].filter((e) => e.at >= since && compareVersions(e.version, EXT_VERSION) < 0)
+    .map((e) => ({ browser: e.browser, version: e.version, ip: e.ip, at: new Date(e.at).toISOString() }));
 }
 function serveExtension(req, res, rawPath) {
   if (!extensionAvailable()) throw new HttpError(404, 'The bookmarks extension is not included in this build');

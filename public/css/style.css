@@ -765,6 +765,8 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 /* Footer: version and the extension download */
 .footer a { color: inherit; }
 .footer a:hover { color: var(--accent); }
+.footer a.ext-update { color: var(--accent); font-weight: 600; }
+#bm-dialog .bm-ext-text .ext-update { color: var(--text); font-weight: 600; margin-top: 4px; }
 
 /* Clickable addresses (Visitors and Activity panels) and the address popup */
 .ip-link {

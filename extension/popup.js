@@ -1,5 +1,5 @@
 'use strict';
-/* global api, getSettings, cleanUrl */
+/* global api, getSettings, cleanUrl, BROWSER */
 const $ = (s) => document.querySelector(s);
 
 function ago(iso) {
@@ -29,7 +29,22 @@ async function show(status) {
     $('#when').textContent = `${parts.join(' · ')} · folder "${s.folder || 'Server'}"`;
   }
   $('#home').hidden = !cleanUrl(s.url);
+  // A newer version on the homepage (seen at the last sync).
+  const { update } = await api.storage.local.get('update');
+  $('#update').hidden = !update;
+  if (update) {
+    $('#update-what').textContent = `Version ${update.version} is available.`;
+    $('#version').textContent = `(you have ${api.runtime.getManifest().version})`;
+    $('#update-how').textContent = BROWSER === 'firefox'
+      ? 'Firefox also updates it by itself within a day. To update now, download it from your homepage and click Add.'
+      : 'Download it from your homepage, unzip it over the old unraid-home-bookmarks folder (replace the files), then press the reload button on this extension in chrome://extensions. Your settings are kept.';
+  }
 }
+$('#update-get').addEventListener('click', async () => {
+  const { update } = await api.storage.local.get('update');
+  if (update) api.tabs.create({ url: update.url });
+  window.close();
+});
 
 $('#sync').addEventListener('click', async () => {
   const b = $('#sync');

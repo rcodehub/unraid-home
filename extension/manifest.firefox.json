@@ -8,6 +8,7 @@
     "gecko": {
       "id": "unraid-home-bookmarks@rcodehub",
       "strict_min_version": "140.0",
+      "update_url": "https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/updates.json",
       "data_collection_permissions": { "required": ["none"] }
     }
   },

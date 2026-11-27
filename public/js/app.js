@@ -285,10 +285,14 @@ function render() {
   if (!d.remote && d.extension) {
     // The extension for this browser: Firefox gets the .xpi (which it offers to install), others the .zip.
     const firefox = /firefox|librewolf|waterfox/i.test(navigator.userAgent);
-    const x = el('a', null, 'Bookmarks extension');
+    // An install that synced lately with an older version: say so here, where it's seen.
+    const old = d.extensionUpdates || [];
+    const x = el('a', old.length ? 'ext-update' : null, old.length ? `Bookmarks extension ${d.extensionVersion}: update available` : 'Bookmarks extension');
     x.href = `downloads/unraid-home-bookmarks.${firefox ? 'xpi' : 'zip'}`;
     if (!firefox) x.download = '';
-    x.title = `The browser extension that keeps a bookmarks folder of your apps up to date (${firefox ? 'Firefox' : 'Chrome, Edge, Brave'}). The Bookmarks window has both versions and says how to install them.`;
+    x.title = old.length
+      ? `${old.map((e) => `${e.browser === 'firefox' ? 'Firefox' : 'Chrome / Edge'} on ${e.ip} has ${e.version}`).join('; ')}. This homepage has ${d.extensionVersion}. The Bookmarks window says how to update.`
+      : `The browser extension that keeps a bookmarks folder of your apps up to date (${firefox ? 'Firefox' : 'Chrome, Edge, Brave'}). The Bookmarks window has both versions and says how to install them.`;
     foot.append(' · ', x);
   }
 }

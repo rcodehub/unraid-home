@@ -994,6 +994,31 @@ test('version and the bookmarks extension download on the home network', async (
   assert.equal(fm.version, cm.version); // the two stay in step
   // Firefox would otherwise turn every http:// request into https://, and a home-network homepage is http.
   assert.ok(fm.content_security_policy && !/upgrade-insecure-requests/.test(fm.content_security_policy.extension_pages));
+  // Firefox updates it by itself from the file the release workflow publishes.
+  assert.equal(fm.browser_specific_settings.gecko.update_url, 'https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/updates.json');
+});
+
+test('extension updates: the list says which version is here, and older installs show on the page', async () => {
+  const c = client(base('open'));
+  const latest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'extension', 'manifest.json'), 'utf8')).version;
+  let r = await c('GET', '/api/bookmarks');
+  assert.deepEqual(r.json.extension, { version: latest, zip: '/downloads/unraid-home-bookmarks.zip', xpi: '/downloads/unraid-home-bookmarks.xpi' });
+  let home = (await c('GET', '/api/home')).json;
+  assert.equal(home.extensionVersion, latest);
+  assert.deepEqual(home.extensionUpdates, []);
+  // An older Firefox install syncs: listed as out of date (with its address). Nonsense is ignored.
+  await c('GET', '/api/bookmarks?ext=1.0.0&browser=firefox');
+  await c('GET', '/api/bookmarks?ext=<b>&browser=firefox');
+  await c('GET', '/api/bookmarks?ext=0.1.0&browser=netscape');
+  home = (await c('GET', '/api/home')).json;
+  assert.deepEqual(home.extensionUpdates.map((e) => [e.browser, e.version, e.ip]), [['firefox', '1.0.0', '127.0.0.1']]);
+  // Once it is up to date (or newer, from GitHub before the container is updated), it's dropped.
+  await c('GET', `/api/bookmarks?ext=${latest}&browser=firefox`);
+  await c('GET', '/api/bookmarks?ext=99.0.0&browser=chrome');
+  assert.deepEqual((await c('GET', '/api/home')).json.extensionUpdates, []);
+  // Not over the internet.
+  r = await c('GET', '/api/home', undefined, { 'X-Forwarded-For': '203.0.113.9' });
+  if (r.json) assert.ok(!r.json.extensionVersion && !(r.json.extensionUpdates || []).length);
 });
 
 test('address details: registry record, reverse DNS and what the history saw, home network only', async () => {
@@ -1186,7 +1211,7 @@ test('the dashboard itself: first in the bookmarks, its own row on the Proxies p
 
 test('bookmarks extension: the dashboard goes at the top of the folder and of each sub-folder', () => {
   const vm = require('node:vm');
-  const box = { chrome: {}, URL };
+  const box = { chrome: { runtime: { getURL: () => 'chrome-extension://abc/', getManifest: () => ({ version: '1.3.0' }) } }, URL };
   vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.wanted = wanted;`, box);
   const data = {
     groups: ['Media', 'Tools'],
@@ -1208,4 +1233,32 @@ test('bookmarks extension: the dashboard goes at the top of the folder and of ea
   assert.deepEqual(both.map((f) => [f.title, f.children.map((b) => b.title)]), [['Home network', ['Server Home', 'Grafana', 'Sonarr']], ['Internet', ['Sonarr']]]);
   data.items[2].internet = 'https://dash.example.com/';
   assert.equal(plain(box.wanted(data, { which: 'internet', groups: true, hidden: false }))[0].url, 'https://dash.example.com/');
+});
+
+test('bookmarks extension: an update is noted when the homepage has a newer version', async () => {
+  const vm = require('node:vm');
+  const store = {};
+  const badge = {};
+  const api = {
+    runtime: { getURL: () => 'moz-extension://abc/', getManifest: () => ({ version: '1.3.0' }) },
+    storage: { local: { set: async (o) => Object.assign(store, o), get: async (k) => ({ [k]: store[k] }) } },
+    action: { setBadgeText: async ({ text }) => { badge.text = text; }, setBadgeBackgroundColor: async () => {}, setTitle: async ({ title }) => { badge.title = title; } },
+  };
+  const box = { browser: api, URL };
+  vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.x = { noteUpdate, setStatus, compareVersions, BROWSER };`, box);
+  const { noteUpdate, setStatus, compareVersions, BROWSER } = box.x;
+  assert.equal(BROWSER, 'firefox');
+  assert.ok(compareVersions('1.10.0', '1.9.9') > 0 && compareVersions('1.3', '1.3.0') === 0 && compareVersions('1.2.9', '1.3.0') < 0);
+  const ext = { version: '1.4.0', zip: '/downloads/unraid-home-bookmarks.zip', xpi: '/downloads/unraid-home-bookmarks.xpi' };
+  assert.deepEqual({ ...(await noteUpdate({ extension: ext }, 'http://10.0.0.2:8484')) }, { version: '1.4.0', url: 'http://10.0.0.2:8484/downloads/unraid-home-bookmarks.xpi' });
+  await setStatus({ ok: true, kind: 'ok', message: 'fine' });
+  assert.equal(badge.text, '↑');
+  assert.match(badge.title, /1\.4\.0 is available/);
+  // A problem still shows first.
+  await setStatus({ ok: false, kind: 'setup', message: 'sign in' });
+  assert.equal(badge.text, '!');
+  // Same or older on the homepage (or an old homepage that doesn't say): nothing waiting.
+  for (const d of [{ extension: { ...ext, version: '1.3.0' } }, { extension: { ...ext, version: '1.2.0' } }, {}]) assert.equal(await noteUpdate(d, 'http://x'), null);
+  await setStatus({ ok: true, kind: 'ok', message: 'fine' });
+  assert.equal(badge.text, '');
 });

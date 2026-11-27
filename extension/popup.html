@@ -8,6 +8,11 @@
 <body class="popup">
   <h1><img src="icons/icon-32.png" alt="">Unraid Home Bookmarks</h1>
   <div id="status" class="status"><p id="message">…</p><p id="when" class="muted"></p></div>
+  <div id="update" class="status update" hidden>
+    <p><strong id="update-what"></strong> <span id="version" class="muted"></span></p>
+    <p id="update-how" class="muted"></p>
+    <div class="row"><button id="update-get" class="btn primary" type="button">Download it</button></div>
+  </div>
   <div class="row">
     <button id="sync" class="btn primary" type="button">Sync now</button>
     <button id="settings" class="btn" type="button">Settings</button>

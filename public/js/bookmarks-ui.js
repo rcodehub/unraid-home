@@ -174,6 +174,18 @@ function bmSync() {
     const other = $(firefox ? '#bm-ext-chrome' : '#bm-ext-firefox');
     mine.classList.add('primary'); other.classList.remove('primary');
     mine.parentNode.prepend(mine);
+    // Installs that synced lately with an older version, and how to update each kind.
+    const old = d.extensionUpdates || [];
+    const note = $('#bm-ext-update');
+    note.hidden = !old.length;
+    if (old.length) {
+      const kinds = new Set(old.map((e) => e.browser));
+      note.textContent = [
+        `Version ${d.extensionVersion} is here, and ${old.map((e) => `${e.browser === 'firefox' ? 'Firefox' : 'Chrome / Edge'} on ${e.ip} has ${e.version}`).join(', ')}.`,
+        kinds.has('firefox') ? 'Firefox updates it by itself within a day, or click Firefox to update now.' : '',
+        kinds.has('chrome') ? 'For Chrome / Edge, download it, unzip it over the old folder, then press the extension\'s reload button in chrome://extensions (settings are kept).' : '',
+      ].filter(Boolean).join(' ');
+    }
   }
   go.textContent = `Download bookmarks (${count})`;
   go.disabled = !count;
