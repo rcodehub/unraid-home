@@ -138,7 +138,12 @@ function setField(o, active) {
   const current = setState.dirty.has(o.key) ? setState.dirty.get(o.key) : o.value;
 
   if (o.type === 'bool') {
-    controls.append(uiSwitch(id, current === true, el('span', null, current === true ? 'On' : 'Off'), (on) => setMark(o.key, on)));
+    const cb = el('input'); cb.type = 'checkbox'; cb.id = id; cb.checked = current === true;
+    cb.addEventListener('change', () => setMark(o.key, cb.checked));
+    const wrap = el('label', 'set-switch');
+    wrap.append(cb, el('span', null, cb.checked ? 'On' : 'Off'));
+    wrap.htmlFor = id;
+    controls.append(wrap);
   } else if (o.type === 'select') {
     const sel = el('select'); sel.id = id;
     for (const [val, text] of o.choices) {

@@ -176,9 +176,9 @@ function tfaOpen(title, nodes) {
   const body = document.getElementById('tfa-body');
   document.getElementById('tfa-title').textContent = title;
   body.replaceChildren(...nodes);
-  if (!dlg.open) dlgOpen(dlg);
+  if (!dlg.open) dlg.showModal();
 }
-const tfaClose = () => { const d = document.getElementById('tfa-dialog'); dlgClose(d); render(); };
+const tfaClose = () => { const d = document.getElementById('tfa-dialog'); if (d.open) d.close(); render(); };
 
 function tfaButtons(items) {
   const row = el('div', 'dialog-actions');

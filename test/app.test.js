@@ -1321,20 +1321,3 @@ test('proxy hosts made outside the page are traced to their container, and stand
   assert.equal((await c('POST', '/api/npm/remove', { all: true })).status, 200);
   assert.ok(!(await names()).some((d) => d.endsWith('.link.example.org')));
 });
-
-test('UI SDK (test branch): the vendored components are served as JavaScript and the page loads them', async () => {
-  const c = client(base('open'));
-  const page = await c('GET', '/');
-  assert.match(page.text, /<script type="module" src="js\/ui-sdk\.js"><\/script>/);
-  assert.match(page.text, /<ui-dialog id="editor"/);
-  for (const f of ['/js/ui-sdk.js', '/js/ui-helpers.js', '/vendor/ui-sdk/web/dialog.js', '/vendor/ui-sdk/web/toast.js']) {
-    const r = await fetch(`${base('open')}${f}`);
-    assert.equal(r.status, 200, f);
-    assert.match(r.headers.get('content-type'), /^text\/javascript/, f);
-  }
-  // Every chunk a component imports is there too.
-  const dir = path.join(__dirname, '..', 'public', 'vendor', 'ui-sdk', 'web');
-  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js'))) {
-    for (const [, rel] of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/from"(\.\/[^"]+)"/g)) assert.ok(fs.existsSync(path.join(dir, rel)), `${f} -> ${rel}`);
-  }
-});

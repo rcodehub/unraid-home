@@ -31,11 +31,10 @@
         <option value="columns">Groups: side by side</option>
         <option value="free">Groups: free-form</option>
       </select>
-      <ui-segmented-control id="link-mode" class="tp-seg link-mode" aria-label="Which links the tiles open" hidden>
-        <ui-segmented-control-indicator></ui-segmented-control-indicator>
-        <ui-segmented-control-item value="internet" title="Open apps by their internet addresses">Internet</ui-segmented-control-item>
-        <ui-segmented-control-item value="home" title="Open apps by their home-network addresses (only works while you are at home)">Home network</ui-segmented-control-item>
-      </ui-segmented-control>
+      <div id="link-mode" class="tp-seg link-mode" role="group" aria-label="Which links the tiles open" hidden>
+        <button type="button" data-lm="internet" aria-pressed="false" title="Open apps by their internet addresses">Internet</button>
+        <button type="button" data-lm="home" aria-pressed="false" title="Open apps by their home-network addresses (only works while you are at home)">Home network</button>
+      </div>
       <button id="mode-toggle" type="button" class="btn icon-only" aria-pressed="false" title="Toggle dark mode">☾</button>
       <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false">Theme</button>
       <button id="add-link" type="button" class="btn" hidden>+ Add link</button>
@@ -51,19 +50,18 @@
 
   <div id="stats" class="stats" aria-label="Server status" hidden></div>
   <div id="banner" class="banner" role="alert" hidden></div>
-  <ui-tabs id="tabs" class="tabs-root" hidden><ui-tabs-list class="tabs" aria-label="Pages"></ui-tabs-list></ui-tabs>
+  <nav id="tabs" class="tabs" role="tablist" aria-label="Pages" hidden></nav>
   <main id="groups" aria-live="polite"></main>
   <footer id="footer" class="footer"></footer>
   <aside id="theme-panel" class="theme-panel" aria-label="Theme" hidden>
     <div class="tp-head"><h2>Theme</h2><button id="tp-close" type="button" class="icon-btn" aria-label="Close theme panel">✕</button></div>
     <div id="tp-browse" class="tp-body">
       <div class="tp-sec">Light / dark (this browser)</div>
-      <ui-segmented-control id="tp-mode" class="tp-seg" aria-label="Light or dark">
-        <ui-segmented-control-indicator></ui-segmented-control-indicator>
-        <ui-segmented-control-item value="auto">Auto</ui-segmented-control-item>
-        <ui-segmented-control-item value="light">Light</ui-segmented-control-item>
-        <ui-segmented-control-item value="dark">Dark</ui-segmented-control-item>
-      </ui-segmented-control>
+      <div id="tp-mode" class="tp-seg">
+        <button type="button" data-m="auto" aria-pressed="false">Auto</button>
+        <button type="button" data-m="light" aria-pressed="false">Light</button>
+        <button type="button" data-m="dark" aria-pressed="false">Dark</button>
+      </div>
       <button id="tp-default" type="button" class="btn">Use this as the default for new visitors</button>
       <div class="tp-sec">Themes</div>
       <div id="tp-presets" class="tp-presets"></div>
@@ -87,17 +85,10 @@
   <div id="tip" class="tip" role="tooltip" hidden></div>
   <div id="copy-menu" class="copy-menu" role="menu" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-  <ui-toast-region id="toasts" side="bottom" align="center" max-visible="3">
-    <template>
-      <ui-toast class="toast-item"><ui-toast-title></ui-toast-title><ui-toast-close><button type="button" aria-label="Dismiss">×</button></ui-toast-close></ui-toast>
-    </template>
-  </ui-toast-region>
 
-  <ui-dialog id="pw-dialog" close-on-outside-press="false">
-    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
-    <ui-dialog-content class="dlg" initial-focus="[name=current]" hidden>
+  <dialog id="pw-dialog">
     <form id="pw-form" method="dialog" autocomplete="off">
-      <ui-dialog-title>Change password</ui-dialog-title>
+      <h2>Change password</h2>
       <label>Current password <input name="current" type="password" autocomplete="current-password" required></label>
       <label>New password <input name="next" type="password" autocomplete="new-password" minlength="12" required></label>
       <label>New password again <input name="again" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -109,14 +100,11 @@
         <button type="submit" class="btn primary">Change password</button>
       </div>
     </form>
-  </ui-dialog-content>
-  </ui-dialog>
+  </dialog>
 
-  <ui-dialog id="ip-dialog">
-    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
-    <ui-dialog-content class="dlg" hidden>
+  <dialog id="ip-dialog" aria-labelledby="ip-title">
     <form method="dialog" id="ip-form">
-      <ui-dialog-title id="ip-title">Address details</ui-dialog-title>
+      <h2 id="ip-title">Address details</h2>
       <div id="ip-body"></div>
       <div class="dialog-actions">
         <button type="button" id="ip-copy" class="btn">Copy address</button>
@@ -124,14 +112,11 @@
         <button type="submit" class="btn primary">Close</button>
       </div>
     </form>
-  </ui-dialog-content>
-  </ui-dialog>
+  </dialog>
 
-  <ui-dialog id="bm-dialog">
-    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
-    <ui-dialog-content class="dlg" initial-focus="#bm-folder" hidden>
+  <dialog id="bm-dialog" aria-labelledby="bm-title">
     <form id="bm-form" method="dialog">
-      <ui-dialog-title id="bm-title">Browser bookmarks</ui-dialog-title>
+      <h2 id="bm-title">Browser bookmarks</h2>
       <p class="hint">Download your apps as a bookmarks file and import it into your browser, where they appear together in one folder.</p>
       <div class="row">
         <label>Folder name <input id="bm-folder" type="text" maxlength="60" placeholder="Server" autocomplete="off"></label>
@@ -185,24 +170,18 @@
         <button type="submit" id="bm-go" class="btn primary">Download bookmarks</button>
       </div>
     </form>
-  </ui-dialog-content>
-  </ui-dialog>
+  </dialog>
 
-  <ui-dialog id="tfa-dialog" close-on-outside-press="false">
-    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
-    <ui-dialog-content class="dlg" hidden>
+  <dialog id="tfa-dialog">
     <div class="tfa-wrap">
-      <ui-dialog-title id="tfa-title">Two-factor</ui-dialog-title>
+      <h2 id="tfa-title">Two-factor</h2>
       <div id="tfa-body"></div>
     </div>
-  </ui-dialog-content>
-  </ui-dialog>
+  </dialog>
 
-  <ui-dialog id="editor" close-on-outside-press="false">
-    <ui-dialog-backdrop hidden></ui-dialog-backdrop>
-    <ui-dialog-content class="dlg" initial-focus="[name=name]" hidden>
+  <dialog id="editor">
     <form id="editor-form" method="dialog">
-      <ui-dialog-title id="editor-title">Edit</ui-dialog-title>
+      <h2 id="editor-title">Edit</h2>
       <p id="editor-sub" class="muted"></p>
       <label>Name <input name="name" maxlength="100"></label>
       <label>URL <input name="url" maxlength="2000" placeholder="http://[HOST]:8080/"></label>
@@ -231,10 +210,8 @@
       </div>
     </form>
     <datalist id="group-list"></datalist>
-  </ui-dialog-content>
-  </ui-dialog>
+  </dialog>
 
-  <script src="js/ui-helpers.js"></script>
   <script src="js/theme-ui.js"></script>
   <script src="js/security-ui.js"></script>
   <script src="js/monitor-ui.js"></script>
@@ -245,6 +222,5 @@
   <script src="js/app.js"></script>
   <script src="js/bookmarks-ui.js"></script>
   <script src="js/ipinfo-ui.js"></script>
-  <script type="module" src="js/ui-sdk.js"></script>
 </body>
 </html>

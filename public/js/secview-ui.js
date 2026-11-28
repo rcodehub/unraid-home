@@ -195,11 +195,17 @@ function activityBox() {
   const box = el('div', 'act-box');
   box.append(el('h5', null, 'Recent activity'));
   const bar = el('div', 'viz-controls');
-  const seg = uiSegmented('Which activity', [
+  const seg = el('div', 'tp-seg act-seg');
+  for (const [v, label, title] of [
     ['blocked', 'Blocked & failed', 'Wrong passwords, lockouts, blocked requests and scans'],
     ['allowed', 'Allowed', 'Page loads, sign-ins, sign-outs and apps opened'],
     ['all', 'Everything', 'Every recorded event'],
-  ], actState.filter, (v) => { if (actState.filter !== v) { actState.filter = v; actLoad(false); } }, 'act-seg');
+  ]) {
+    const b = el('button', null, label); b.type = 'button'; b.title = title;
+    b.setAttribute('aria-pressed', String(actState.filter === v));
+    b.addEventListener('click', () => { if (actState.filter !== v) { actState.filter = v; actLoad(false); } });
+    seg.append(b);
+  }
   const lab = el('label', 'check act-only');
   const cb = el('input'); cb.type = 'checkbox'; cb.checked = actState.internet;
   cb.addEventListener('change', () => { actState.internet = cb.checked; actLoad(false); });
