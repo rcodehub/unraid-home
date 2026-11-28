@@ -157,7 +157,7 @@ async function ipOpen(ip) {
   ipCurrent = ip;
   $('#ip-title').textContent = ip;
   $('#ip-body').replaceChildren(el('p', 'ip-note', 'Looking it up…'));
-  if (!dlg.open) dlg.showModal();
+  if (!dlg.open) dlgOpen(dlg);
   try {
     const d = await api('GET', `api/ipinfo?ip=${encodeURIComponent(ip)}`);
     if (ipCurrent === ip) ipRender(d);

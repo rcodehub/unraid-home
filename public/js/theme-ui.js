@@ -47,7 +47,7 @@ function syncModeButton() {
   b.title = dark ? 'Switch to light mode' : 'Switch to dark mode';
   b.setAttribute('aria-label', b.title);
   b.setAttribute('aria-pressed', String(dark));
-  document.querySelectorAll('#tp-mode button').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.m === Theme.mode.pref())));
+  uiSetValue(document.getElementById('tp-mode'), Theme.mode.pref());
   if (draft) syncColorInputs();
 }
 
@@ -284,7 +284,7 @@ function closePanel() {
 function initThemeUI() {
   document.getElementById('mode-toggle').addEventListener('click', () => Theme.mode.toggle());
   window.addEventListener('uh-mode', syncModeButton);
-  document.querySelectorAll('#tp-mode button').forEach((b) => b.addEventListener('click', () => Theme.mode.set(b.dataset.m)));
+  document.getElementById('tp-mode').addEventListener('valuechange', (e) => Theme.mode.set(e.detail.value));
   document.getElementById('theme-btn').addEventListener('click', () => (tpPanel().hidden ? openPanel() : closePanel()));
   document.getElementById('tp-close').addEventListener('click', closePanel);
   document.getElementById('tp-edit-btn').addEventListener('click', () => startEdit());

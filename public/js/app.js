@@ -127,7 +127,7 @@ function render() {
   // Internet view, signed in: Internet / Home network links.
   const lm = $('#link-mode');
   lm.hidden = !(d.remote && d.remoteLinks && d.remoteLinks.lan);
-  for (const b of lm.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lm === linkMode(d)));
+  uiSetValue(lm, linkMode(d));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
   $('#change-pw').hidden = !(d.auth && d.auth.canChangePassword && state.edit);
@@ -683,11 +683,8 @@ async function npmSetOption(patch, what) {
 function npmAutoControls(n) {
   const wrap = el('div', 'px-auto');
   const head = el('div', 'px-auto-row');
-  const cb = el('input'); cb.type = 'checkbox'; cb.id = 'px-auto'; cb.checked = !!n.auto;
-  cb.addEventListener('change', () => npmSetOption({ NPM_AUTO_SYNC: cb.checked }, cb.checked ? 'Automatic creation is on' : 'Automatic creation is off'));
-  const sw = el('label', 'set-switch'); sw.htmlFor = 'px-auto';
-  sw.append(cb, el('strong', null, 'Create proxy hosts automatically'));
-  head.append(sw);
+  head.append(uiSwitch('px-auto', !!n.auto, el('strong', null, 'Create proxy hosts automatically'),
+    (on) => npmSetOption({ NPM_AUTO_SYNC: on }, on ? 'Automatic creation is on' : 'Automatic creation is off')));
   wrap.append(head);
 
   const opts = el('div', 'px-auto-row');
@@ -962,25 +959,34 @@ function pageSelect(g) {
   return sel;
 }
 
+// Page tabs (UI SDK tabs: arrow keys, Home and End move between them). The tabs are only rebuilt when the
+// pages change, so the one you're on keeps focus while you move with the keys.
 function renderTabs(pages, on, order, byGroup, pageOf) {
-  const nav = $('#tabs');
-  nav.replaceChildren();
-  nav.hidden = !on && !(pages.length > 1 && !state.query.trim());
-  if (nav.hidden) return;
-  for (const p of pages) {
-    const b = el('button', 'tab', p);
-    b.type = 'button';
-    b.setAttribute('role', 'tab');
-    const active = p === state.page;
-    b.setAttribute('aria-selected', String(active));
-    if (active) b.classList.add('active');
-    // Over the internet, hide pages with nothing to show.
-    const has = order.some((g) => pageOf(g) === p && byGroup.get(g).length);
-    if (!has && !state.edit) b.hidden = true;
-    b.addEventListener('click', () => { state.page = p; try { localStorage.setItem('uh-page', p); } catch { /* ignore */ } render(); });
-    nav.append(b);
+  const root = $('#tabs');
+  const list = root.querySelector('ui-tabs-list');
+  root.hidden = !on && !(pages.length > 1 && !state.query.trim());
+  if (root.hidden) return;
+  // Over the internet, hide pages with nothing to show.
+  const shown = pages.map((p) => [p, state.edit || order.some((g) => pageOf(g) === p && byGroup.get(g).length)]);
+  const key = JSON.stringify(shown);
+  if (list.dataset.key !== key) {
+    list.dataset.key = key;
+    list.replaceChildren(...shown.map(([p, has]) => {
+      const t = document.createElement('ui-tabs-tab');
+      t.setAttribute('value', p);
+      if (!has) t.hidden = true;
+      const b = el('button', 'tab', p); b.type = 'button';
+      t.append(b);
+      return t;
+    }));
   }
+  uiSetValue(root, state.page);
 }
+$('#tabs').addEventListener('valuechange', (e) => {
+  state.page = e.detail.value;
+  try { localStorage.setItem('uh-page', state.page); } catch { /* ignore */ }
+  render();
+});
 
 function pinnedSection(list) {
   const section = el('section', 'group pinned');
@@ -1152,6 +1158,8 @@ async function copyText(text) {
 
 let toastTimer;
 function toast(msg) {
+  // The UI SDK's toasts once it has loaded (a queue: several messages stack instead of replacing each other).
+  if (window.uiToast) { window.uiToast(msg, { duration: Math.min(9000, 2200 + String(msg).length * 45) }); return; }
   const t = $('#toast');
   t.textContent = msg;
   t.hidden = false;
@@ -1334,8 +1342,7 @@ function openEditor(i) {
   reset.textContent = i.kind === 'app' ? 'Reset to detected' : 'Delete link';
 
   $('#editor-error').hidden = true;
-  $('#editor').showModal();
-  f.elements.name.focus();
+  dlgOpen($('#editor'));
 }
 
 async function saveEditor(e) {
@@ -1350,7 +1357,7 @@ async function saveEditor(e) {
     if (i.kind === 'app') await api('PUT', `api/apps/${encodeURIComponent(i.id)}`, body);
     else if (i.id) await api('PUT', `api/links/${encodeURIComponent(i.id)}`, body);
     else await api('POST', 'api/links', body);
-    $('#editor').close();
+    dlgClose($('#editor'));
     await load();
   } catch (err) {
     const p = $('#editor-error');
@@ -1366,7 +1373,7 @@ async function resetEditor() {
   try {
     if (i.kind === 'app') await api('DELETE', `api/apps/${encodeURIComponent(i.id)}`);
     else await api('DELETE', `api/links/${encodeURIComponent(i.id)}`);
-    $('#editor').close();
+    dlgClose($('#editor'));
     await load();
   } catch (err) {
     const p = $('#editor-error');
@@ -1429,10 +1436,10 @@ const toggleProxies = viewToggle('proxies');
 $('#visitors-toggle').addEventListener('click', () => toggleVisitors());
 $('#settings-toggle').addEventListener('click', () => toggleSettings());
 $('#proxies-toggle').addEventListener('click', () => toggleProxies());
-for (const b of document.querySelectorAll('#link-mode button')) {
-  b.addEventListener('click', () => {
+{
+  $('#link-mode').addEventListener('valuechange', (e) => {
     const was = linkMode(state.data);
-    state.linkMode = b.dataset.lm;
+    state.linkMode = e.detail.value;
     try { localStorage.setItem('uh-linkmode', state.linkMode); } catch { /* storage unavailable */ }
     render();
     if (was !== state.linkMode) {
@@ -1476,7 +1483,7 @@ $('#icon-file').addEventListener('change', async (e) => {
     note.textContent = 'Uploaded. Save to use it.';
   } catch (err) { note.textContent = err.message; }
 });
-$('#editor-cancel').addEventListener('click', () => $('#editor').close());
+$('#editor-cancel').addEventListener('click', () => dlgClose($('#editor')));
 $('#editor-reset').addEventListener('click', resetEditor);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
@@ -1635,10 +1642,9 @@ const pwDialog = $('#pw-dialog');
 $('#change-pw').addEventListener('click', () => {
   $('#pw-form').reset();
   $('#pw-error').hidden = true;
-  pwDialog.showModal();
-  $('#pw-form').elements.current.focus();
+  dlgOpen(pwDialog);
 });
-$('#pw-cancel').addEventListener('click', () => pwDialog.close());
+$('#pw-cancel').addEventListener('click', () => dlgClose(pwDialog));
 $('#pw-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
@@ -1646,7 +1652,7 @@ $('#pw-form').addEventListener('submit', async (e) => {
   if (f.next.value !== f.again.value) return err('The new passwords don’t match');
   try {
     await api('POST', 'api/password', { current: f.current.value, next: f.next.value });
-    pwDialog.close();
+    dlgClose(pwDialog);
     toast('Password changed. Other devices were signed out.');
   } catch (ex) { err(ex.message); }
 });

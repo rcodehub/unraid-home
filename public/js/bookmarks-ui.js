@@ -208,14 +208,13 @@ function bmDownload() {
   const dlg = $('#bm-dialog');
   $('#bm-open').addEventListener('click', () => {
     bmSync();
-    dlg.showModal();
-    $('#bm-folder').focus();
+    dlgOpen(dlg);
   });
-  $('#bm-close').addEventListener('click', () => dlg.close());
+  $('#bm-close').addEventListener('click', () => dlgClose(dlg));
   // Typing the folder name changes nothing else, so nothing is redrawn and the cursor stays put.
   $('#bm-folder').addEventListener('input', (e) => { bmState.folder = e.target.value; bmSave(); });
   $('#bm-which').addEventListener('change', (e) => { bmState.which = e.target.value; bmSave(); bmSync(); });
   $('#bm-groups').addEventListener('change', (e) => { bmState.groups = e.target.checked; bmSave(); bmSync(); });
   $('#bm-hidden').addEventListener('change', (e) => { bmState.hidden = e.target.checked; bmSave(); bmSync(); });
-  $('#bm-form').addEventListener('submit', (e) => { e.preventDefault(); bmDownload(); dlg.close(); });
+  $('#bm-form').addEventListener('submit', (e) => { e.preventDefault(); bmDownload(); dlgClose(dlg); });
 }());
