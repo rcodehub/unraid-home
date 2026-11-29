@@ -2,6 +2,12 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.17.0 — 2026-11-29
+
+Added
+- **Your own bookmark order.** Bookmarks were always A to Z. The Bookmarks window now has **Arrange the order**: drag a bookmark by its handle or use ↑ and ↓ (to put Unraid at the top, say). The order is saved on the server and used by the downloaded file and by every browser with the extension; apps added later go after the ones you've placed, and **Back to A to Z** clears it. With a sub-folder per group, bookmarks move within their group. `GET /api/bookmarks` now sends `order` (and the homepage's own bookmark has the id `@home`); `PUT /api/bookmarks/order` changes it, from the home network only. Over the internet the order never names hidden apps.
+- **Keep the order you arrange in the browser** (bookmarks extension 1.3.0). A new option in the extension's settings, per browser: on, the sync stops putting bookmarks back in order, so you can drag them anywhere within the folder; it still adds new apps (at the end), renames, updates addresses and removes deleted ones. Off (the default), the folder follows the homepage's order.
+
 ## 1.16.0 — 2026-11-27
 
 Added

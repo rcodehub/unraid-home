@@ -1321,3 +1321,87 @@ test('proxy hosts made outside the page are traced to their container, and stand
   assert.equal((await c('POST', '/api/npm/remove', { all: true })).status, 200);
   assert.ok(!(await names()).some((d) => d.endsWith('.link.example.org')));
 });
+
+test('bookmark order: saved on the server, sent with the list, and never names hidden apps over the internet', async () => {
+  const c = client(base('open'));
+  let b = (await c('GET', '/api/bookmarks')).json;
+  assert.equal(b.items[0].id, '@home', 'the homepage itself has a fixed id to place it by');
+  assert.deepEqual(b.order, []);
+  assert.equal((await c('PUT', '/api/bookmarks/order', { order: 'plex' })).status, 400);
+  // Unknown-looking ids are dropped, repeats kept once.
+  const r = await c('PUT', '/api/bookmarks/order', { order: ['unraid', '@home', 'plex', '<b>', 'plex', 42] });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.order, ['unraid', '@home', 'plex']);
+  b = (await c('GET', '/api/bookmarks')).json;
+  assert.deepEqual(b.order, ['unraid', '@home', 'plex']);
+  assert.deepEqual((await c('GET', '/api/home')).json.bookmarkOrder, ['unraid', '@home', 'plex']);
+  assert.deepEqual((await c('PUT', '/api/bookmarks/order', { order: [] })).json.order, []);
+
+  // Over the internet (signed in): only ids that view shows, and no changing it.
+  const B = 'http://127.0.0.1:18664';
+  const lan = client(B);
+  assert.equal((await lan('PUT', '/api/apps/backup-worker', { hidden: true })).status, 200);
+  assert.equal((await lan('PUT', '/api/bookmarks/order', { order: ['backup-worker', 'plex', '@home'] })).status, 200);
+  const away = { 'X-Forwarded-For': '198.51.100.7' };
+  const net = client(B);
+  assert.equal((await net('POST', '/api/login', { password: PW }, away)).status, 200);
+  const view = (await net('GET', '/api/home', undefined, away)).json;
+  assert.ok(!view.apps.some((a) => a.id === 'backup-worker'), 'hidden apps are never sent over the internet');
+  assert.deepEqual(view.bookmarkOrder, ['plex', '@home']);
+  assert.equal((await net('PUT', '/api/bookmarks/order', { order: [] }, away)).status, 403);
+});
+
+test('bookmarks extension: follows the homepage order, or keeps the order you arranged in the browser', async () => {
+  const vm = require('node:vm');
+  // A small stand-in for the browser's bookmarks.
+  let next = 100;
+  const nodes = new Map([['1', { id: '1', title: 'Bar', children: [] }]]);
+  const kids = (id) => nodes.get(id).children.map((k) => nodes.get(k));
+  const bookmarks = {
+    getChildren: async (id) => kids(id).map((n) => ({ id: n.id, title: n.title, url: n.url, parentId: id, ...(n.url ? {} : { type: 'folder' }) })),
+    create: async ({ parentId, index, title, url }) => {
+      const id = String(next++); nodes.set(id, { id, title, url, ...(url ? {} : { children: [] }) });
+      const list = nodes.get(parentId).children; list.splice(index === undefined ? list.length : index, 0, id);
+      return { id };
+    },
+    update: async (id, { title, url }) => { const n = nodes.get(id); if (title !== undefined) n.title = title; if (url !== undefined) n.url = url; },
+    move: async (id, { parentId, index }) => { for (const n of nodes.values()) if (n.children) n.children = n.children.filter((k) => k !== id); nodes.get(parentId).children.splice(index, 0, id); },
+    remove: async (id) => { for (const n of nodes.values()) if (n.children) n.children = n.children.filter((k) => k !== id); nodes.delete(id); },
+  };
+  const box = { chrome: { runtime: { getURL: () => 'chrome-extension://abc/', getManifest: () => ({ version: '1.3.0' }) }, bookmarks }, URL };
+  vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.x = { wanted, reconcile };`, box);
+  const { wanted, reconcile } = box.x;
+  const item = (id, name, group = 'Apps') => ({ id, name, group, hidden: false, home: `http://10.0.0.2/${id}/`, internet: '' });
+  const data = { groups: ['Apps', 'Server'], order: [], items: [{ id: '@home', dashboard: true, name: 'Server Home', group: '', hidden: false, home: 'http://10.0.0.2:8484/', internet: '' }, item('sonarr', 'Sonarr'), item('plex', 'Plex'), item('unraid', 'Unraid', 'Server')] };
+  const flat = { which: 'home', groups: false, hidden: false };
+  const titles = (list) => JSON.parse(JSON.stringify(list)).map((b) => b.title);
+  // No order yet: the homepage, then A to Z. With an order: those first, in that order; the rest A to Z.
+  assert.deepEqual(titles(wanted(data, flat)), ['Server Home', 'Plex', 'Sonarr', 'Unraid']);
+  data.order = ['unraid', '@home'];
+  assert.deepEqual(titles(wanted(data, flat)), ['Unraid', 'Server Home', 'Plex', 'Sonarr']);
+  // In group folders the order applies inside each group; the homepage stays above the folders.
+  data.order = ['sonarr'];
+  const grouped = JSON.parse(JSON.stringify(wanted(data, { ...flat, groups: true })));
+  assert.deepEqual(grouped.map((x) => x.title), ['Server Home', 'Apps', 'Server']);
+  assert.deepEqual(grouped[1].children.map((x) => x.title), ['Sonarr', 'Plex']);
+
+  // Following the homepage: a bookmark you moved goes back.
+  data.order = [];
+  const st = () => ({ added: 0, updated: 0, moved: 0, removed: 0 });
+  await reconcile('1', wanted(data, flat), st());
+  const now = () => kids('1').map((n) => n.title);
+  assert.deepEqual(now(), ['Server Home', 'Plex', 'Sonarr', 'Unraid']);
+  await bookmarks.move(kids('1')[3].id, { parentId: '1', index: 0 }); // drag Unraid to the top
+  let s = st(); await reconcile('1', wanted(data, flat), s);
+  assert.deepEqual(now(), ['Server Home', 'Plex', 'Sonarr', 'Unraid']);
+  assert.ok(s.moved > 0);
+  // Keeping your own order: it stays; a new app is added at the end, a renamed one renamed in place,
+  // a removed one removed.
+  await bookmarks.move(kids('1')[3].id, { parentId: '1', index: 0 });
+  data.items.push(item('radarr', 'Radarr'));
+  data.items.find((i) => i.id === 'plex').name = 'Plex Media';
+  data.items = data.items.filter((i) => i.id !== 'sonarr');
+  s = st(); await reconcile('1', wanted(data, flat), s, true);
+  assert.deepEqual(now(), ['Unraid', 'Server Home', 'Plex Media', 'Radarr']);
+  assert.deepEqual([s.added, s.updated, s.moved, s.removed], [1, 1, 0, 1]);
+});

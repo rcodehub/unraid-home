@@ -14,6 +14,8 @@
  *   - If the homepage can't be reached (you're away from home, the server is off) nothing changes.
  *   - If the homepage lists no apps at all, nothing changes either, so a hiccup never empties the folder.
  *   - Anything you add inside the folder yourself is removed at the next sync: the folder belongs to the sync.
+ *   - Order: the one arranged in the homepage's Bookmarks window (A to Z until then), or, with "Keep the order
+ *     I arrange in this browser", whatever order you drag them into here (new ones are added at the end).
  */
 
 const api = globalThis.browser || globalThis.chrome;
@@ -25,6 +27,7 @@ const DEFAULTS = {
   which: 'home',      // 'home', 'internet' or 'both'
   groups: true,       // a sub-folder for each group on the page
   hidden: false,      // include apps hidden on the page
+  keepOrder: false,   // keep the order you arrange in this browser (only add, rename and remove; new ones go last)
   minutes: 15,        // how often to sync
 };
 
@@ -93,22 +96,37 @@ async function fetchList(s) {
 // compares like with like and doesn't rewrite every bookmark each time.
 function href(u) { try { return new URL(u).href; } catch { return ''; } }
 
+/*
+ * The order the homepage gives (data.order: ids, "@home" for the homepage itself, arranged in its Bookmarks
+ * window): those come first, in that order; the rest follow A to Z. The homepage itself, unless placed, is
+ * first. Homepages before 1.17 send no order: then it's the homepage, then A to Z.
+ */
+function bookmarkSort(order) {
+  const pos = new Map((Array.isArray(order) ? order : []).map((id, n) => [String(id), n]));
+  const rank = (b) => (pos.has(b.id) ? pos.get(b.id) : b.dashboard ? -1 : Infinity);
+  return (a, b) => {
+    const x = rank(a), y = rank(b);
+    return x === y ? a.title.localeCompare(b.title) : x - y;
+  };
+}
+
 // The folder's contents as they should be: [{ title, url }] and [{ title, children }].
 function wanted(data, s) {
-  const order = Array.isArray(data.groups) ? data.groups : [];
-  // The dashboard itself (the homepage) goes first, at the top of the folder and of each sub-folder.
+  const groupOrder = Array.isArray(data.groups) ? data.groups : [];
+  const sort = bookmarkSort(data.order);
+  // The homepage itself: with group sub-folders it sits above them; without, it is placed like any bookmark.
   const dash = data.items.find((i) => i.dashboard);
   const items = data.items.filter((i) => !i.dashboard && (s.hidden || !i.hidden));
-  const byName = (a, b) => a.title.localeCompare(b.title);
+  const plain = ({ title, url }) => ({ title, url });
   const section = (which) => {
-    const top = dash && /^https?:/.test(href(dash[which])) ? [{ title: String(dash.name), url: href(dash[which]) }] : [];
-    const list = items.map((i) => ({ title: String(i.name), url: href(i[which]), group: String(i.group || 'Apps') })).filter((b) => /^https?:/.test(b.url));
-    if (!s.groups) return [...top, ...list.sort(byName).map(({ title, url }) => ({ title, url }))];
+    const top = dash && /^https?:/.test(href(dash[which])) ? [{ id: String(dash.id || '@home'), dashboard: true, title: String(dash.name), url: href(dash[which]) }] : [];
+    const list = items.map((i) => ({ id: String(i.id || ''), title: String(i.name), url: href(i[which]), group: String(i.group || 'Apps') })).filter((b) => /^https?:/.test(b.url));
+    if (!s.groups) return [...top, ...list].sort(sort).map(plain);
     const groups = [...new Set(list.map((b) => b.group))].sort((a, b) => {
-      const x = order.indexOf(a), y = order.indexOf(b);
+      const x = groupOrder.indexOf(a), y = groupOrder.indexOf(b);
       return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y) || a.localeCompare(b);
     });
-    return [...top, ...groups.map((g) => ({ title: g, children: list.filter((b) => b.group === g).sort(byName).map(({ title, url }) => ({ title, url })) }))];
+    return [...top.map(plain), ...groups.map((g) => ({ title: g, children: list.filter((b) => b.group === g).sort(sort).map(plain) }))];
   };
   if (s.which === 'both') {
     return [{ title: 'Home network', children: section('home') }, { title: 'Internet', children: section('internet') }].filter((f) => f.children.length);
@@ -150,8 +168,12 @@ async function rootFolder(s) {
   return id;
 }
 
-// Make one folder's children match `want`, touching as little as possible (so browser sync has little to do).
-async function reconcile(parentId, want, st) {
+/*
+ * Make one folder's children match `want`, touching as little as possible (so browser sync has little to do).
+ * keep: leave everything where it is in the browser (your own order); only add (at the end), rename, update
+ * and remove.
+ */
+async function reconcile(parentId, want, st, keep = false) {
   const have = await api.bookmarks.getChildren(parentId);
   const order = have.map((n) => n.id);
   const used = new Set();
@@ -165,17 +187,18 @@ async function reconcile(parentId, want, st) {
       used.add(m.id);
       if (!folder && (m.title !== w.title || m.url !== w.url)) { await api.bookmarks.update(m.id, { title: w.title, url: w.url }); st.updated += 1; }
       const pos = order.indexOf(m.id);
-      if (pos !== i) {
+      if (!keep && pos !== i) {
         await api.bookmarks.move(m.id, { parentId, index: i });
         order.splice(pos, 1); order.splice(i, 0, m.id);
         if (!folder) st.moved += 1;
       }
-      if (folder) await reconcile(m.id, w.children, st);
+      if (folder) await reconcile(m.id, w.children, st, keep);
     } else {
-      const n = await api.bookmarks.create({ parentId, index: i, title: w.title, ...(folder ? {} : { url: w.url }) });
-      order.splice(i, 0, n.id); used.add(n.id);
+      const n = await api.bookmarks.create({ parentId, ...(keep ? {} : { index: i }), title: w.title, ...(folder ? {} : { url: w.url }) });
+      if (keep) order.push(n.id); else order.splice(i, 0, n.id);
+      used.add(n.id);
       if (!folder) st.added += 1;
-      if (folder) await reconcile(n.id, w.children, st);
+      if (folder) await reconcile(n.id, w.children, st, keep);
     }
   }
   for (const n of have) {
@@ -237,7 +260,7 @@ async function runSync() {
       return setStatus({ ...prev, ok: false, kind: 'error', at, message: data.error ? `Your homepage couldn't list its apps (${data.error}). Nothing was changed.` : 'Your homepage listed nothing to bookmark with these settings, so the folder was left as it is.' });
     }
     const st = { added: 0, updated: 0, moved: 0, removed: 0 };
-    await reconcile(await rootFolder(s), want, st);
+    await reconcile(await rootFolder(s), want, st, !!s.keepOrder);
     const changed = st.added + st.updated + st.moved + st.removed;
     return setStatus({
       ok: true, kind: 'ok', at, lastOk: at, links, ...st,

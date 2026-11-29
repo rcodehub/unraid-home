@@ -29,7 +29,23 @@ function bmDashboard() {
   const here = new URL('./', location.href).href;
   const home = d.remote ? bmHttp(d.dashboard.lanUrl || '') : (bmHttp(resolveHost(d.dashboard.url || '')) || here);
   const internet = d.remote ? here : bmHttp(d.dashboard.internet || '');
-  return { name: d.dashboard.name || d.title || 'Server Home', dashboard: true, hasRemote: !!internet, group: '', hidden: false, home, internet };
+  return { id: BM_HOME, name: d.dashboard.name || d.title || 'Server Home', dashboard: true, hasRemote: !!internet, group: '', hidden: false, home, internet };
+}
+
+/*
+ * The bookmark order (arranged below, in "Arrange the order"; kept on the server, so every browser and the
+ * file use it): the ids in it come first, in that order, and the rest follow A to Z. The homepage itself,
+ * unless placed, comes first. The bookmarks extension sorts the same way.
+ */
+const BM_HOME = '@home';
+const bmOrder = () => (state.data && Array.isArray(state.data.bookmarkOrder) ? state.data.bookmarkOrder : []);
+function bmSort(order = bmOrder()) {
+  const pos = new Map(order.map((id, n) => [id, n]));
+  const rank = (b) => (pos.has(b.id) ? pos.get(b.id) : b.dashboard ? -1 : Infinity);
+  return (a, b) => {
+    const x = rank(a), y = rank(b);
+    return x === y ? a.name.localeCompare(b.name) : x - y;
+  };
 }
 
 // Every app and link with its home-network and internet address (either may be blank).
@@ -39,6 +55,7 @@ function bmItems() {
   const all = [...d.apps, ...d.links];
   const dash = bmDashboard();
   return (dash ? [dash] : []).concat(all.map((i) => ({
+    id: i.id,
     name: i.name || i.id,
     hasRemote: d.remote ? !!i.url : !!i.remoteUrl, // has an internet address at all, working or not
     group: i.group || 'Apps',
@@ -59,13 +76,14 @@ function bmCollect(which) {
     const url = i[which];
     if (!url) continue;
     if (!byGroup.has(i.group)) byGroup.set(i.group, []);
-    byGroup.get(i.group).push({ name: i.name, url });
+    byGroup.get(i.group).push({ id: i.id, name: i.name, url });
   }
   const groups = [...byGroup.keys()].sort((a, b) => {
     const x = order.indexOf(a), y = order.indexOf(b);
     return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y) || a.localeCompare(b);
   });
-  return groups.map((g) => [g, byGroup.get(g).sort((a, b) => a.name.localeCompare(b.name))]);
+  const sort = bmSort();
+  return groups.map((g) => [g, byGroup.get(g).sort(sort)]);
 }
 
 function bmFile() {
@@ -80,12 +98,12 @@ function bmFile() {
   const links = (list, depth) => { for (const b of list) lines.push(`${pad(depth)}<DT><A HREF="${bmEsc(b.url)}" ADD_DATE="${now}">${bmEsc(b.name)}</A>`); };
   const section = (which, depth) => {
     const dash = bmDashboard();
-    let top = 0;
-    if (dash && dash[which]) { links([{ name: dash.name, url: dash[which] }], depth); top = 1; }
+    const me = dash && dash[which] ? [{ id: BM_HOME, dashboard: true, name: dash.name, url: dash[which] }] : [];
     const groups = bmCollect(which);
-    if (bmState.groups) for (const [g, list] of groups) folder(g, depth, (dd) => links(list, dd));
-    else links(groups.flatMap(([, list]) => list).sort((a, b) => a.name.localeCompare(b.name)), depth);
-    return top + groups.reduce((n, [, list]) => n + list.length, 0);
+    // With group sub-folders the homepage sits above them; without, it is placed like any other bookmark.
+    if (bmState.groups) { links(me, depth); for (const [g, list] of groups) folder(g, depth, (dd) => links(list, dd)); }
+    else links([...me, ...groups.flatMap(([, list]) => list)].sort(bmSort()), depth);
+    return me.length + groups.reduce((n, [, list]) => n + list.length, 0);
   };
   let count = 0;
   const name = (bmState.folder || '').trim() || 'Server';
@@ -187,9 +205,119 @@ function bmSync() {
       ].filter(Boolean).join(' ');
     }
   }
+  bmOrderRender();
   go.textContent = `Download bookmarks (${count})`;
   go.disabled = !count;
   go.title = count ? '' : 'Nothing to bookmark with this choice (see the note above)';
+}
+
+/*
+ * Arrange the order: every bookmark the current choices give, in order, with a handle to drag and ↑ ↓ to
+ * move (with a sub-folder for each group, moves stay inside the group, since that's where they end up).
+ * Each change is saved on the server at once. Read-only views see the order without the controls.
+ */
+function bmOrderRows() {
+  const d = state.data;
+  const sort = bmSort();
+  const shown = bmItems().filter((i) => (!i.hidden || bmState.hidden)
+    && (bmState.which === 'both' ? (i.home || i.internet) : i[bmState.which]));
+  const dash = shown.filter((i) => i.dashboard);
+  const rest = shown.filter((i) => !i.dashboard);
+  if (!bmState.groups) return [{ group: '', items: [...dash, ...rest].sort(sort) }];
+  const order = (d && d.groups) || [];
+  const names = [...new Set(rest.map((i) => i.group))].sort((a, b) => {
+    const x = order.indexOf(a), y = order.indexOf(b);
+    return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y) || a.localeCompare(b);
+  });
+  return [...(dash.length ? [{ group: '', fixed: true, items: dash }] : []),
+    ...names.map((g) => ({ group: g, items: rest.filter((i) => i.group === g).sort(sort) }))];
+}
+
+let bmDrag = null; // { block, id } while a row is being dragged
+
+function bmOrderSave(blocks) {
+  const d = state.data;
+  // The new order is everything listed, top to bottom; ids placed before but not listed now (a hidden app,
+  // say) keep their place after them.
+  const listed = blocks.flatMap((b) => b.items.map((i) => i.id));
+  const next = [...listed, ...bmOrder().filter((id) => !listed.includes(id))];
+  const before = bmOrder();
+  d.bookmarkOrder = next;
+  bmSync();
+  api('PUT', 'api/bookmarks/order', { order: next })
+    .then((r) => { if (r && Array.isArray(r.order)) d.bookmarkOrder = r.order; })
+    .catch((e) => { d.bookmarkOrder = before; bmSync(); toast(`Couldn't save the order: ${e.message}`); });
+}
+
+function bmOrderMove(blocks, bi, from, to, focusDir) {
+  const list = blocks[bi].items;
+  if (to < 0 || to >= list.length || to === from) return;
+  const [it] = list.splice(from, 1);
+  list.splice(to, 0, it);
+  bmOrderSave(blocks);
+  // Keep the keyboard on the same button of the same bookmark.
+  if (focusDir) requestAnimationFrame(() => { const b = document.querySelector(`#bm-order [data-id="${CSS.escape(it.id)}"] .bm-${focusDir}`); if (b && !b.disabled) b.focus(); else { const o = document.querySelector(`#bm-order [data-id="${CSS.escape(it.id)}"] button:not(:disabled)`); if (o) o.focus(); } });
+}
+
+function bmOrderRender() {
+  const d = state.data;
+  const box = $('#bm-order');
+  if (!box || bmDrag) return;
+  const canEdit = !d.readOnly;
+  const blocks = bmOrderRows();
+  const placed = bmOrder().length > 0;
+  $('#bm-order-note').textContent = !canEdit
+    ? 'This is the order your bookmarks are in. It can be changed from your home network.'
+    : `${placed ? 'Your order.' : 'A to Z (the homepage first) until you move something.'} Drag a bookmark by its handle, or use ↑ and ↓. Saved at once, and used by the download and by every browser with the extension${bmState.groups ? '; with a sub-folder for each group, bookmarks move within their group' : ''}. Apps added later go after the ones you've placed.`;
+  $('#bm-order-reset').hidden = !canEdit || !placed;
+  box.replaceChildren();
+  blocks.forEach((block, bi) => {
+    if (bmState.groups) box.append(el('li', 'bm-order-head', block.fixed ? 'Above the group folders' : block.group));
+    block.items.forEach((it, n) => {
+      const li = el('li', 'bm-order-row');
+      li.dataset.id = it.id;
+      const movable = canEdit && !block.fixed && block.items.length > 1;
+      const handle = el('span', 'bm-handle', '⠿');
+      handle.setAttribute('aria-hidden', 'true');
+      if (!movable) handle.classList.add('off');
+      const name = el('span', 'bm-order-name', it.name);
+      li.append(handle, name);
+      if (!bmState.groups && !it.dashboard && it.group) li.append(el('span', 'bm-order-group', it.group));
+      if (it.dashboard) li.append(el('span', 'bm-order-group', 'this homepage'));
+      if (movable) {
+        const up = el('button', 'icon-btn bm-up', '↑'); up.type = 'button'; up.disabled = n === 0;
+        up.setAttribute('aria-label', `Move ${it.name} up`);
+        up.addEventListener('click', () => bmOrderMove(blocks, bi, n, n - 1, 'up'));
+        const down = el('button', 'icon-btn bm-down', '↓'); down.type = 'button'; down.disabled = n === block.items.length - 1;
+        down.setAttribute('aria-label', `Move ${it.name} down`);
+        down.addEventListener('click', () => bmOrderMove(blocks, bi, n, n + 1, 'down'));
+        li.append(up, down);
+        // Drag within the block: drop on a row to land above or below it, by which half you're over.
+        li.draggable = true;
+        li.addEventListener('dragstart', (e) => { bmDrag = { block: bi, id: it.id }; li.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', it.id); });
+        li.addEventListener('dragend', () => { bmDrag = null; li.classList.remove('dragging'); box.querySelectorAll('.drop-above, .drop-below').forEach((x) => x.classList.remove('drop-above', 'drop-below')); });
+        li.addEventListener('dragover', (e) => {
+          if (!bmDrag || bmDrag.block !== bi || bmDrag.id === it.id) return;
+          e.preventDefault();
+          const r = li.getBoundingClientRect();
+          const below = e.clientY > r.top + r.height / 2;
+          li.classList.toggle('drop-below', below); li.classList.toggle('drop-above', !below);
+        });
+        li.addEventListener('dragleave', () => li.classList.remove('drop-above', 'drop-below'));
+        li.addEventListener('drop', (e) => {
+          if (!bmDrag || bmDrag.block !== bi) return;
+          e.preventDefault();
+          const from = block.items.findIndex((x) => x.id === bmDrag.id);
+          const r = li.getBoundingClientRect();
+          let to = n + (e.clientY > r.top + r.height / 2 ? 1 : 0);
+          if (from < to) to -= 1;
+          bmDrag = null;
+          bmOrderMove(blocks, bi, from, to);
+        });
+      }
+      box.append(li);
+    });
+  });
 }
 
 function bmDownload() {
@@ -217,5 +345,13 @@ function bmDownload() {
   $('#bm-which').addEventListener('change', (e) => { bmState.which = e.target.value; bmSave(); bmSync(); });
   $('#bm-groups').addEventListener('change', (e) => { bmState.groups = e.target.checked; bmSave(); bmSync(); });
   $('#bm-hidden').addEventListener('change', (e) => { bmState.hidden = e.target.checked; bmSave(); bmSync(); });
+  $('#bm-order-reset').addEventListener('click', () => {
+    const d = state.data;
+    const before = bmOrder();
+    d.bookmarkOrder = [];
+    bmSync();
+    api('PUT', 'api/bookmarks/order', { order: [] }).then(() => toast('Back to A to Z.'))
+      .catch((e) => { d.bookmarkOrder = before; bmSync(); toast(`Couldn't save the order: ${e.message}`); });
+  });
   $('#bm-form').addEventListener('submit', (e) => { e.preventDefault(); bmDownload(); dlg.close(); });
 }());

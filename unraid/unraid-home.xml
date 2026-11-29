@@ -21,6 +21,10 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
+### 2026-11-29 — 1.17.0
+- Arrange your bookmarks in your own order in the Bookmarks window (drag or ↑ ↓); the download and the extension follow it.
+- The bookmarks extension (1.3.0) can instead keep whatever order you drag bookmarks into in that browser.
+
 ### 2026-11-27 — 1.16.0
 - Bookmarks (the file and the extension) now start with a bookmark to the homepage itself.
 - The bookmarks extension says when a newer version is waiting (and the bottom of the page does too); in Firefox it updates itself.

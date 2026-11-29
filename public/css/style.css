@@ -829,3 +829,21 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .act-list .sec-line { overflow-wrap: anywhere; }
 .seco-fine { margin-top: 4px; }
 .seco-fine summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ok, #2b8a3e); padding: 6px 10px; }
+
+/* Bookmarks window: arranging the bookmark order */
+#bm-dialog .bm-arrange ol.bm-order { list-style: none; margin: 8px 0; padding: 0; gap: 0; max-height: 300px; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.bm-order-head { padding: 7px 10px 3px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.bm-order-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 8px; color: var(--text); border-top: 1px solid transparent; border-bottom: 1px solid transparent; }
+.bm-order-row + .bm-order-row { border-top-color: var(--border); }
+.bm-order-row[draggable="true"] { cursor: grab; }
+.bm-order-row.dragging { opacity: .45; }
+.bm-order-row.drop-above { box-shadow: inset 0 2px 0 var(--accent); }
+.bm-order-row.drop-below { box-shadow: inset 0 -2px 0 var(--accent); }
+.bm-handle { color: var(--muted); font-size: 13px; line-height: 1; user-select: none; }
+.bm-handle.off { visibility: hidden; }
+.bm-order-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 13px; }
+.bm-order-group { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.bm-order-row .icon-btn { width: 26px; height: 26px; padding: 0; font-size: 13px; }
+.bm-order-row .icon-btn:disabled { opacity: .3; cursor: default; }
+#bm-order-reset { margin-top: 2px; }

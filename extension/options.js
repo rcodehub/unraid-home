@@ -10,6 +10,7 @@ async function fill() {
   $('#which').value = s.which;
   $('#groups').checked = !!s.groups;
   $('#hidden').checked = !!s.hidden;
+  $('#keepOrder').checked = !!s.keepOrder;
   $('#minutes').value = s.minutes;
   const { status } = await api.storage.local.get('status');
   if (status) showStatus(status);
@@ -44,6 +45,7 @@ async function save() {
     which: ['home', 'internet', 'both'].includes($('#which').value) ? $('#which').value : 'home',
     groups: $('#groups').checked,
     hidden: $('#hidden').checked,
+    keepOrder: $('#keepOrder').checked,
     minutes,
   });
   $('#url').value = url;

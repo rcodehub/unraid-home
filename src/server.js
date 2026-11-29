@@ -268,6 +268,7 @@ async function getApps() {
  *   "mode": "auto"                        <- default light/dark for visitors: auto | light | dark
  *   "themes": [ { id, name, light, dark, common } ]   <- your custom themes
  *   "npmAutoSince": "2026-10-20T10:00:00.000Z"  <- when automatic proxy-host creation was turned on ("new containers only" counts from here)
+ *   "bookmarkOrder": ["@home", "unraid", "plex"]  <- your order for the bookmarks (ids; "@home" is the homepage itself); the rest follow A to Z
  *
  * Entries are created the first time a container is seen and are kept even if the
  * container is stopped or removed, so everything comes back as you left it.
@@ -291,8 +292,16 @@ const MAX_THEMES = 50;
 
 let settings = {
   apps: Object.create(null), links: [], title: '', groups: [], unraidGroup: '', layouts: {}, pageLayout: 'stacked', positions: {}, remoteDomain: '',
-  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '',
+  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '', bookmarkOrder: [],
 };
+
+// The bookmark order: ids of apps and links (and BM_HOME, the homepage itself), unique, in order.
+const BM_HOME = '@home';
+const BM_ORDER_ID = /^[@A-Za-z0-9][\w.:@-]{0,99}$/;
+function cleanBookmarkOrder(v) {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((x) => typeof x === 'string' && BM_ORDER_ID.test(x)))].slice(0, 500);
+}
 
 // "https://Home.Example.com/" -> "home.example.com"; anything that isn't a plausible domain -> ''
 function cleanDomain(v) {
@@ -441,6 +450,7 @@ function normalizeSettings(s) {
     pages,
     groupPages: cleanGroupPages(s.groupPages, pages),
     npmAutoSince: typeof s.npmAutoSince === 'string' && Number.isFinite(Date.parse(s.npmAutoSince)) ? new Date(s.npmAutoSince).toISOString() : '',
+    bookmarkOrder: cleanBookmarkOrder(s.bookmarkOrder),
   };
 }
 
@@ -482,6 +492,7 @@ function serializeSettings() {
   if (settings.pages.length) { out.pages = settings.pages; if (Object.keys(settings.groupPages).length) out.groupPages = settings.groupPages; }
   if (settings.themes.length) out.themes = settings.themes;
   if (settings.npmAutoSince) out.npmAutoSince = settings.npmAutoSince;
+  if (settings.bookmarkOrder.length) out.bookmarkOrder = settings.bookmarkOrder;
   out.apps = apps;
   out.links = settings.links;
   return out;
@@ -767,6 +778,8 @@ async function buildPayload(ctx) {
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
+    // Over the internet only the ids of what that view shows, so a hidden app's name isn't given away.
+    bookmarkOrder: remote ? settings.bookmarkOrder.filter((id) => id === BM_HOME || shownApps.some((a) => a.id === id) || shownLinks.some((l) => l.id === id)) : settings.bookmarkOrder,
     themes: settings.themes, theme: settings.theme, mode: settings.mode,
   };
 }
@@ -1248,12 +1261,13 @@ async function handleApi(req, res, rawPath, ctx) {
       const hostPort = String(req.headers.host || '').toLowerCase();
       const here = /^([a-z0-9.-]+|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(hostPort) ? `http${ctx.ci && ctx.ci.secure ? 's' : ''}://${hostPort}/` : '';
       const home = http(String(d.dashboard.url || '').replace(/\[HOST\]/gi, host)) || here;
-      if (home || d.dashboard.internet) items.unshift({ id: '', dashboard: true, name: d.dashboard.name, group: '', hidden: false, home, internet: http(d.dashboard.internet) });
+      if (home || d.dashboard.internet) items.unshift({ id: BM_HOME, dashboard: true, name: d.dashboard.name, group: '', hidden: false, home, internet: http(d.dashboard.internet) });
     }
     // The extension this homepage carries, so an older install can say an update is waiting (and where).
     const extension = extensionAvailable() && EXT_VERSION
       ? { version: EXT_VERSION, zip: '/downloads/unraid-home-bookmarks.zip', xpi: '/downloads/unraid-home-bookmarks.xpi' } : null;
-    return send(res, 200, { title: d.title, groups: d.groups, items, extension, error: d.error || null, at: new Date().toISOString() });
+    // order: your arrangement (ids, "@home" for the homepage); ids not in it follow A to Z.
+    return send(res, 200, { title: d.title, groups: d.groups, order: d.bookmarkOrder || [], items, extension, error: d.error || null, at: new Date().toISOString() });
   }
 
   /*
@@ -1819,6 +1833,15 @@ async function handleApi(req, res, rawPath, ctx) {
     }
     await saveSettings();
     return send(res, 201, { ok: true, name });
+  }
+
+  // PUT /api/bookmarks/order  { "order": ["@home", "unraid", "plex", ...] }  — the bookmark order ([] = A to Z)
+  if (rawPath === '/api/bookmarks/order' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!Array.isArray(b.order)) throw new HttpError(400, '"order" must be a list of app ids');
+    settings.bookmarkOrder = cleanBookmarkOrder(b.order);
+    await saveSettings();
+    return send(res, 200, { ok: true, order: settings.bookmarkOrder });
   }
 
   // PUT /api/groups  { "order": ["Media", "Downloads", ...] }  — reorder

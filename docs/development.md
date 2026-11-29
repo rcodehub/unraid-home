@@ -13,9 +13,10 @@ Needs Node 18+. `npm test` runs the test suite. In one terminal `npm run mock` (
 | `public/pwa/` | App icons for installing the page |
 | `test/` | The end-to-end tests |
 | `dev/` | Mock Docker, NPM, Cloudflare and mail servers used by the tests and `npm run dev` |
+| `extension/` | The Unraid Home Bookmarks browser extension (Chrome and Firefox) |
 | `unraid/` | The Unraid template |
 
-The image only contains `package.json`, `src/` and `public/`.
+The image only contains `package.json`, `src/`, `public/` and `extension/` (the bookmarks extension, offered as a download on the page).
 
 ## Publishing to Docker Hub (optional)
 
