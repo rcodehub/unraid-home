@@ -8,8 +8,26 @@
  * ipLink from ipinfo-ui.js.
  */
 
-const secoState = { data: null, loading: false, error: '', days: 7, loadedFor: 0, busy: '' };
-const actState = { filter: 'blocked', internet: true, events: [], next: null, loading: false, error: '', key: '' };
+const secoState = { data: null, loading: false, error: '', network: false, days: 7, loadedFor: 0, busy: '' };
+const actState = { filter: 'blocked', internet: true, events: [], next: null, loading: false, error: '', network: false, more: false, key: '' };
+
+/*
+ * A request that got no answer at all (the server restarting, a dropped connection) is tried again on its
+ * own: as soon as the page's regular refresh gets through again (app.js calls this), or when you press
+ * Try again. Other errors (403 away from home, say) stay until you act.
+ */
+function secviewRecover() {
+  if (secoState.network && !secoState.loading) secoLoad(true);
+  if (actState.network && !actState.loading) actLoad(actState.more);
+}
+// The error line with a Try again button.
+function secviewError(msg, retry) {
+  const p = el('p', 'npm-error', `${msg} `);
+  const b = el('button', 'btn small', 'Try again'); b.type = 'button';
+  b.addEventListener('click', retry);
+  p.append(b);
+  return p;
+}
 
 // Every kind of event, as a short label, and whether it counts as trouble.
 const ACT_LABELS = {
@@ -33,8 +51,8 @@ async function secoLoad(force) {
   try {
     secoState.data = await api('GET', `api/security/overview?days=${secoState.days}`);
     secoState.loadedFor = secoState.days;
-    secoState.error = '';
-  } catch (e) { secoState.error = e.message; }
+    secoState.error = ''; secoState.network = false;
+  } catch (e) { secoState.error = e.message; secoState.network = !!e.network; }
   secoState.loading = false;
   render();
 }
@@ -97,7 +115,7 @@ function securityOverviewBox(d) {
   box.append(el('h3', 'npm-title', 'Security'));
   box.append(el('p', 'hint', 'How this page is protected, who is locked out right now, and who has been trying to get in. Click an address for who it belongs to.'));
 
-  if (secoState.error) { box.append(el('p', 'npm-error', secoState.error)); return box; }
+  if (secoState.error) { box.append(secviewError(secoState.error, () => secoLoad(true))); return box; }
   if (!secoState.data || secoState.loadedFor !== secoState.days) { secoLoad(); box.append(el('p', 'hint', 'Loading…')); return box; }
   const s = secoState.data;
 
@@ -178,7 +196,7 @@ async function actLoad(more) {
   if (actState.loading) return;
   const key = actKey();
   if (!more) { actState.events = []; actState.next = null; }
-  actState.loading = true; actState.key = key; actState.error = '';
+  actState.loading = true; actState.key = key; actState.error = ''; actState.network = false; actState.more = !!more;
   if (more) render();
   try {
     const q = new URLSearchParams({ filter: actState.filter, limit: '50' });
@@ -186,7 +204,7 @@ async function actLoad(more) {
     if (more && actState.next) q.set('cursor', actState.next);
     const r = await api('GET', `api/analytics/events?${q}`);
     if (actKey() === key) { actState.events = more ? [...actState.events, ...r.events] : r.events; actState.next = r.next; }
-  } catch (e) { actState.error = e.message; }
+  } catch (e) { actState.error = e.message; actState.network = !!e.network; }
   actState.loading = false;
   render();
 }
@@ -214,7 +232,7 @@ function activityBox() {
   box.append(bar);
 
   if (actState.key !== actKey() && !actState.loading) { actLoad(false); box.append(el('p', 'hint', 'Loading…')); return box; }
-  if (actState.error) box.append(el('p', 'npm-error', actState.error));
+  if (actState.error) box.append(secviewError(actState.error, () => actLoad(actState.more)));
   if (!actState.events.length && actState.loading) { box.append(el('p', 'hint', 'Loading…')); return box; }
   if (!actState.events.length) {
     box.append(el('p', 'hint', actState.filter === 'blocked' ? 'Nothing blocked or failed in the recorded history.' : 'Nothing recorded yet.'));

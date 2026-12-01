@@ -2,6 +2,11 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.17.1 — 2026-11-30
+
+Fixed
+- **Dropped requests explain themselves and recover.** When a request got no answer at all, the page showed the browser's own wording (in Firefox: "NetworkError when attempting to fetch resource"). It now says the homepage couldn't be reached, perhaps because it was restarting, the connection dropped, or a browser extension blocked the request. The Visitors page's Recent activity and Security sections used to keep that error until you reloaded the page; they now have a **Try again** button and reload by themselves as soon as the homepage answers again. The warning at the top of the page also clears on the first refresh that gets through (before, it could stay up when nothing else had changed).
+
 ## 1.17.0 — 2026-11-29
 
 Added

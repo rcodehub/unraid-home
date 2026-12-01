@@ -41,7 +41,17 @@ async function api(method, url, body) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
   }
-  const r = await fetch(url, opts);
+  let r;
+  try {
+    r = await fetch(url, opts);
+  } catch {
+    // No answer at all (the browser's own wording, such as Firefox's "NetworkError when attempting to fetch
+    // resource", says nothing useful): the server was restarting, the connection dropped for a moment, or a
+    // browser extension (a blocker) stopped the request; the browser can't tell these apart.
+    const e = new Error("Couldn't reach the homepage just now. It may have been restarting, the connection may have dropped, or a browser extension may have blocked the request.");
+    e.network = true;
+    throw e;
+  }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && j.login) { location.href = 'login'; throw new Error('Login required'); }
   if (!r.ok) throw new Error(j.error || r.statusText);
@@ -51,20 +61,25 @@ async function api(method, url, body) {
 /* ---------------------------------------------------------------- Loading */
 
 let lastSig = '';
+let loadFailed = false; // the last refresh got no answer: the next one that does redraws (and clears the banner)
 async function load(quiet) {
   try {
     const d = await api('GET', 'api/home');
     // Everything except the live server stats decides whether the page needs redrawing.
     const sig = JSON.stringify({ ...d, stats: null });
-    const same = sig === lastSig;
+    const same = sig === lastSig && !loadFailed;
     lastSig = sig;
+    loadFailed = false;
     state.data = d;
+    // Back after a dropped connection: panels that gave up on a request try again.
+    if (typeof secviewRecover === 'function') secviewRecover();
     if (quiet && same) { renderStats(d); return; } // nothing changed: leave the page (and your scroll position) alone
     const y = window.scrollY;
     render();
     if (y) window.scrollTo(0, y);
   } catch (e) {
-    showBanner(`Could not load the homepage: ${e.message}`);
+    loadFailed = true;
+    showBanner(e.network ? `${e.message} Trying again every ${POLL_MS / 1000} seconds.` : `Could not load the homepage: ${e.message}`);
   }
 }
 
