@@ -81,3 +81,33 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  # Every publish from main becomes a GitHub release (tag build-<run number>), once the image is pushed.
+  # rcodehub/Unraid-CA-Apps reads the latest release and copies unraid/unraid-home.xml and icon.png as
+  # they are at its tag into Community Applications (its "Pull app templates" workflow, every 3 hours).
+  # So this repository needs no token for that: the built-in GITHUB_TOKEN creates the release.
+  release:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create the release (the newest one is what Community Applications gets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists (a re-run); nothing to do."
+            exit 0
+          fi
+          VERSION=$(node -p "require('./package.json').version")
+          # Notes: the newest section of CHANGELOG.md (everything under the first "## " heading).
+          awk '/^## /{n++} n==1' CHANGELOG.md > notes.md
+          printf '\n---\nImage: `ghcr.io/%s/unraid-home:latest` (also `:%s`). Built from %s.\n' \
+            "${GITHUB_REPOSITORY_OWNER,,}" "$GITHUB_SHA" "${GITHUB_SHA::7}" >> notes.md
+          cat notes.md
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "unraid-home ${VERSION} (build ${GITHUB_RUN_NUMBER})" --notes-file notes.md --latest

@@ -2,6 +2,11 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.17.2 — 2026-12-10
+
+Changed
+- **Each published version is a GitHub release.** Every publish now appears on the repository's Releases page (tagged `build-<number>`, with these notes), and the Community Applications template is taken from the newest release instead of being pushed there with a token. Nothing changes in the app itself.
+
 ## 1.17.1 — 2026-11-30
 
 Fixed

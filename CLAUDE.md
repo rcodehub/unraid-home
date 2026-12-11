@@ -34,4 +34,5 @@ A self-populating homepage for Unraid: it discovers Docker containers and shows 
 - The server builds the downloads (`/downloads/unraid-home-bookmarks.zip` and `.xpi`) from `extension/` on the fly; the image copies `extension/`.
 
 ## Publishing
-- Pushing to `main` (or a `v*` tag) runs `.github/workflows/build.yml` (tests, then the image on ghcr.io), `extension.yml` (extension release files) and, when the template changed, `sync-ca-template.yml` (copies it to the Community Applications repo). Check that the runs succeeded after a push.
+- Pushing to `main` (or a `v*` tag) runs `.github/workflows/build.yml` (tests, then the image on ghcr.io, then, for `main`, a GitHub release tagged `build-<run number>` with the newest CHANGELOG section as notes) and `extension.yml` (extension files on the `bookmarks-extension` release, which must stay marked not-latest). Check that the runs succeeded after a push.
+- Community Applications: rcodehub/Unraid-CA-Apps pulls `unraid/unraid-home.xml` and `icon.png` from the **latest release's tag** (its "Pull app templates" workflow, every 3 hours or on demand), and sets `<Date>`, `<TemplateURL>` and `<Icon>` itself. No token or secret is needed here. So the template in the repo must be complete as committed, `<Changes>` included.
