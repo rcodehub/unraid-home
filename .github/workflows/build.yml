@@ -111,7 +111,28 @@ jobs:
           output: trivy-results.sarif
           ignore-unfixed: true
           severity: CRITICAL,HIGH,MEDIUM
+          limit-severities-for-sarif: true   # SARIF ignores `severity` without this
           exit-code: '0'
+
+      - name: Summary on the run page
+        if: always()
+        run: |
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, collections
+          run = json.load(open('trivy-results.sarif'))['runs'][0]
+          rules = run['tool']['driver'].get('rules', [])
+          sevs = ('CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'UNKNOWN')
+          rows = []
+          for r in run.get('results', []):
+              tags = rules[r['ruleIndex']].get('properties', {}).get('tags', []) if 'ruleIndex' in r else []
+              lines = dict(l.split(': ', 1) for l in r['message']['text'].splitlines() if ': ' in l)
+              rows.append((next((t for t in tags if t in sevs), '?'), r['ruleId'], lines.get('Package', ''), lines.get('Installed Version', ''), lines.get('Fixed Version', '')))
+          print(f"### Trivy: {len(rows)} finding(s) with a fix available (medium and up)\n")
+          if rows:
+              print('| Severity | Vulnerability | Package | Installed | Fixed in |\n|---|---|---|---|---|')
+              for row in sorted(rows, key=lambda x: (sevs.index(x[0]) if x[0] in sevs else 9, x[2])):
+                  print('| ' + ' | '.join(row) + ' |')
+          PY
 
       - name: Show the results on the Security tab
         uses: github/codeql-action/upload-sarif@v4
