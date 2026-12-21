@@ -22,6 +22,8 @@ The image only contains `package.json`, `src/`, `public/` and `extension/` (the 
 
 Every push to `main` that passes the tests and publishes the image also creates a GitHub release, tagged `build-<run number>`, with the newest section of `CHANGELOG.md` as its notes. The [Unraid-CA-Apps](https://github.com/rcodehub/Unraid-CA-Apps) repository reads the latest release every few hours and copies `unraid/unraid-home.xml` and `icon.png`, as they are at that release, into Community Applications. Nothing in this repository needs a token for that. Keep the template complete in the repo (including `<Changes>`), since it's copied as committed. The `bookmarks-extension` release holds the browser extension and is never marked as the latest.
 
+Each publish is also scanned for known vulnerabilities with [Trivy](https://github.com/aquasecurity/trivy-action). The findings (with fixes available, medium severity and up) are listed under the repository's **Security → Code scanning**. The scan only reports; it never stops a publish.
+
 ## Publishing to Docker Hub (optional)
 
 The workflow always publishes to GitHub's registry (ghcr.io). To also publish the same image to [Docker Hub](https://hub.docker.com) (`docker.io/<you>/unraid-home`):

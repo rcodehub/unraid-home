@@ -1406,7 +1406,7 @@ test('bookmarks extension: follows the homepage order, or keeps the order you ar
   assert.deepEqual([s.added, s.updated, s.moved, s.removed], [1, 1, 0, 1]);
 });
 
-test('the image: current Node, Alpine updates, no package managers; CI tests on the same Node', () => {
+test('the image: current Node, Alpine updates, no package managers; CI tests on the same Node and scans with a pinned Trivy', () => {
   const docker = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   const base = /^FROM node:(\d+)-alpine$/m.exec(docker);
   assert.ok(base, 'the image is built on an official node:<major>-alpine image');
@@ -1416,4 +1416,6 @@ test('the image: current Node, Alpine updates, no package managers; CI tests on 
   assert.match(docker, /CMD \["node", "src\/server\.js"\]/);
   const ci = fs.readFileSync(path.join(root, '.github', 'workflows', 'build.yml'), 'utf8');
   assert.equal(/node-version:\s*(\d+)/.exec(ci)[1], base[1], 'the tests run on the Node major the image ships');
+  // The scanner is pinned to a commit: trivy-action's tags were once rewritten to malware.
+  assert.match(ci, /uses: aquasecurity\/trivy-action@[0-9a-f]{40}\b/);
 });
