@@ -2,6 +2,11 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.17.3 — 2026-12-21
+
+Changed
+- **A leaner, more up-to-date image.** The container now runs on Node.js 26 (the current long-term-support line, up from 22), installs Alpine's latest security updates when it's built, and no longer includes npm and npx. The homepage never used them (it has no add-on packages), but they made up much of what vulnerability scanners such as Docker Scout reported for the image. Nothing changes in how the homepage works.
+
 ## 1.17.2 — 2026-12-10
 
 Changed

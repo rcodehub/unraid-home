@@ -1405,3 +1405,15 @@ test('bookmarks extension: follows the homepage order, or keeps the order you ar
   assert.deepEqual(now(), ['Unraid', 'Server Home', 'Plex Media', 'Radarr']);
   assert.deepEqual([s.added, s.updated, s.moved, s.removed], [1, 1, 0, 1]);
 });
+
+test('the image: current Node, Alpine updates, no package managers; CI tests on the same Node', () => {
+  const docker = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  const base = /^FROM node:(\d+)-alpine$/m.exec(docker);
+  assert.ok(base, 'the image is built on an official node:<major>-alpine image');
+  // npm and npx are never used at run time (no dependencies; CMD is node itself) and only add vulnerabilities.
+  assert.match(docker, /apk upgrade --no-cache/);
+  for (const p of ['/usr/local/lib/node_modules', '/usr/local/bin/npm', '/usr/local/bin/npx']) assert.ok(docker.includes(p), `removes ${p}`);
+  assert.match(docker, /CMD \["node", "src\/server\.js"\]/);
+  const ci = fs.readFileSync(path.join(root, '.github', 'workflows', 'build.yml'), 'utf8');
+  assert.equal(/node-version:\s*(\d+)/.exec(ci)[1], base[1], 'the tests run on the Node major the image ships');
+});

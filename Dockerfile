@@ -1,6 +1,13 @@
-FROM node:22-alpine
+FROM node:26-alpine
 LABEL org.opencontainers.image.description="Self-populating homepage for Unraid. Written entirely by AI (Claude); do your own security due diligence before exposing it to the internet." \
       org.opencontainers.image.source="https://github.com/rcodehub/unraid-home"
+
+# Alpine's security fixes as of the build, and no package managers: the app has no npm dependencies and only
+# runs `node src/server.js`, so npm/npx (and Yarn/Corepack, which older Node images shipped) only add
+# vulnerabilities that scanners report against the image.
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* /root/.npm
 
 WORKDIR /app
 COPY package.json ./
