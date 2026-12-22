@@ -21,7 +21,8 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
-### 2026-12-21 — 1.19.0
+### 2026-12-21 — 1.20.0
+- Moving apps between pages: + Add apps on each group, or drag a tile onto a page's tab.
 - New Containers window (click Containers at the top): busiest apps, recent activity, Docker disk space and details for each app. Problems are pointed out, and tiles can show CPU, memory, network, ports and version. Each part can be turned off.
 - Fixed: a group added on a second page went to the first page, and an empty page had no tab outside Edit mode.
 - New Tiles tab under Theme: bigger icons, icon above the text, status and title on their own lines, borders, shading and shadows, and twelve ready-made looks.

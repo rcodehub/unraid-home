@@ -1033,3 +1033,16 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
   .dk-list.plain .dk-what { grid-column: 1; grid-row: 2; }
   .dk-dl { grid-template-columns: 1fr; gap: 0; } .dk-dl dd { margin-bottom: 8px; }
 }
+
+/* ---- Moving apps: the Add apps window, dropping on a page tab ---- */
+.add-apps { height: 28px; padding: 0 10px; font-size: 12.5px; white-space: nowrap; }
+.tab.drop-target { border-color: var(--accent); color: var(--text); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+#move-dialog { width: min(480px, calc(100vw - 24px)); }
+#move-body { max-height: min(56vh, 560px); min-height: 120px; overflow-y: auto; margin: 0 -22px; padding: 0 22px; display: flex; flex-direction: column; gap: 14px; }
+.mv-group { border: 0; margin: 0; padding: 0; min-width: 0; }
+.mv-group legend { padding: 0 0 4px; font-size: 12.5px; font-weight: 600; color: var(--muted); }
+#move-body .mv-item { flex-direction: row; align-items: center; gap: 10px; padding: 5px 8px; border-radius: 8px; font-size: 14px; color: var(--text); cursor: pointer; --icon: 26px; }
+#move-body .mv-item:hover { background: var(--surface-2); }
+.mv-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-item em { font-size: 12px; color: var(--muted); }
+#move-save:disabled { opacity: .5; cursor: default; }

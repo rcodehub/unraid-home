@@ -40,7 +40,7 @@ Also in Edit mode:
 - **Group layouts** — each group has a layout menu: **Grid** (tiles wrap across the width, the default), **List ↕** (one per line, vertical), **Row ↔** (a single horizontal line that scrolls sideways) and **Compact** (small tiles, name only). Mix them however you like.
 - **Page layout** — the **Groups** menu in the top bar switches between **stacked** (groups one under another), **side by side** (groups flow into columns, as many as fit your screen) and **free-form**. In free-form, drag a group by its ⠿ handle to put it anywhere on the page (it snaps to a small grid) and drag the corner to change its width; groups can overlap if you want them to. Switching to free-form starts from where the groups are now, and new groups appear in a row at the bottom. Positions are saved as percentages of the page width, so they scale with the window; on a phone, free-form falls back to one column in your group order.
 - **Group order** — in stacked and side-by-side, drag a group's ⠿ handle onto another group to reorder (or use ↑ / ↓, which also work on a phone).
-- **Moving tiles** — drag a tile onto another group, or (e.g. on a phone) open the tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
+- **Moving tiles** — **+ Add apps** on a group lists every app from all groups and pages; tick the ones you want and they move there together. Or drag a tile onto another group, or onto another page's **tab** to choose a group on that page. You can also open a tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
 
 ## How tiles look
 

@@ -136,6 +136,16 @@ test('pages, pinning, group assignment', async () => {
   assert.equal(pages.groupPages['New here'], 'Media');
   assert.equal(pages.groupPages['First page'], undefined);
   assert.equal(pages.groups.includes('Lost'), false);
+  // Several tiles at once, all or none.
+  const two = pages.apps.slice(1, 3).map((a) => ({ kind: 'app', id: a.id })), was = pages.apps.slice(1, 3).map((a) => a.group);
+  const groupsNow = async () => { const h = (await c('GET', '/api/home')).json; return two.map((t) => h.apps.find((a) => a.id === t.id).group); };
+  assert.equal((await c('PUT', '/api/move', { items: [...two, { kind: 'link', id: 'nope' }], group: 'New here' })).status, 404);
+  assert.deepEqual(await groupsNow(), was);
+  assert.equal((await c('PUT', '/api/move', { items: [], group: 'New here' })).status, 400);
+  assert.equal((await c('PUT', '/api/move', { items: two, group: 'New here' })).status, 200);
+  assert.deepEqual(await groupsNow(), ['New here', 'New here']);
+  for (const [n, t] of two.entries()) assert.equal((await c('PUT', '/api/move', { ...t, group: was[n] })).status, 200);
+  assert.deepEqual(await groupsNow(), was);
   for (const n of ['New here', 'First page']) assert.equal((await c('POST', '/api/groups/delete', { name: n, moveTo: 'Apps' })).status, 200);
   assert.equal((await c('POST', '/api/pages/delete', { name: 'Media' })).status, 200);
   assert.deepEqual((await c('GET', '/api/home')).json.pages, []);
@@ -1489,7 +1499,7 @@ test('an empty page keeps its tab at home, in and out of Edit mode, but not over
   const tabs = (remote, edit) => {
     const nav = el();
     const state = { page: 'Work', query: '', edit, data: { remote } };
-    require('node:vm').runInNewContext(`${fn}\nrenderTabs(['Home', 'Work'], true, ['Apps'], new Map([['Apps', [1]]]), () => 'Home');`, { $: () => nav, el, state, Map });
+    require('node:vm').runInNewContext(`${fn}\nrenderTabs(['Home', 'Work'], true, ['Apps'], new Map([['Apps', [1]]]), () => 'Home');`, { $: () => nav, el, state, Map, tabDrop() {} });
     return nav.kids.filter((b) => !b.hidden).map((b) => b.text);
   };
   assert.deepEqual(tabs(false, false), ['Home', 'Work']);

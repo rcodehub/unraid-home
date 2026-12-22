@@ -2034,23 +2034,28 @@ async function handleApi(req, res, rawPath, ctx) {
     return send(res, 200, { ok: true });
   }
 
-  // PUT /api/move  { "kind": "app"|"link", "id": "...", "group": "..." }  — move one tile
+  // PUT /api/move  { "kind": "app"|"link", "id": "...", "group": "..." }  — move one tile, or several with { "items": [{kind, id}, …], "group" }
   if (rawPath === '/api/move' && m === 'PUT') {
     const b = await readJson(req);
     const group = requireGroupName(b.group);
-    const id = typeof b.id === 'string' ? b.id : '';
-    if (b.kind === 'app') {
-      if (!VALID_ID.test(id)) throw new HttpError(400, 'Bad container name');
-      setAppGroup(entryFor(id), group);
-    } else if (b.kind === 'link' && id === 'unraid') {
-      settings.unraidGroup = group === UNRAID_GROUP ? '' : group;
-    } else if (b.kind === 'link') {
-      const l = settings.links.find((x) => x.id === id);
-      if (!l) throw new HttpError(404, 'Link not found');
-      l.group = group;
-    } else {
+    const items = 'items' in b ? b.items : [b];
+    if (!Array.isArray(items) || !items.length || items.length > 500) throw new HttpError(400, '"items" must be a list of tiles');
+    // Everything is checked before anything moves, so a bad entry can't leave the job half done.
+    const moves = items.map((t) => {
+      const id = t && typeof t.id === 'string' ? t.id : '';
+      if (t && t.kind === 'app') {
+        if (!VALID_ID.test(id)) throw new HttpError(400, 'Bad container name');
+        return () => setAppGroup(entryFor(id), group);
+      }
+      if (t && t.kind === 'link' && id === 'unraid') return () => { settings.unraidGroup = group === UNRAID_GROUP ? '' : group; };
+      if (t && t.kind === 'link') {
+        const l = settings.links.find((x) => x.id === id);
+        if (!l) throw new HttpError(404, 'Link not found');
+        return () => { l.group = group; };
+      }
       throw new HttpError(400, '"kind" must be "app" or "link"');
-    }
+    });
+    for (const go of moves) go();
     await saveSettings();
     return send(res, 200, { ok: true });
   }

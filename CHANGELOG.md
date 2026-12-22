@@ -2,11 +2,12 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.19.0 — 2026-12-21
+## 1.20.0 — 2026-12-21
 
-Covers 1.17.3, 1.18.0 and 1.19.0.
+Covers 1.17.3, 1.18.0, 1.19.0 and 1.20.0.
 
 Added
+- **Move apps between pages easily.** In Edit mode every group has **+ Add apps**: tick any apps, from any group on any page, and move them in together. You can also drag a tile onto another page's tab and choose the group there.
 - **Choose how your tiles look.** **Theme** has a new **Tiles** tab. Start from one of twelve ready-made looks (Classic, Large icons, Stacked, Launcher, Showcase, Icons only, Status strip, Outline, Tinted, Status colours, Raised, Glow), then adjust it while the page changes in front of you:
   - **Icons** from 24 to 128 px, with a rounded, round or square backing or none, beside the text or above it.
   - **Status** on the right, in the corner, on the icon, before the title, on its own line above the title or at the bottom, or as a coloured edge. It can be a dot, or say *Running*, *Stopped* or *Unhealthy*, or how long the app has been up.

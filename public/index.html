@@ -115,6 +115,15 @@
     </form>
   </dialog>
 
+  <dialog id="move-dialog" aria-labelledby="move-title">
+    <form method="dialog" id="move-form">
+      <h2 id="move-title">Add apps</h2>
+      <input id="move-search" type="search" placeholder="Search apps…" autocomplete="off" spellcheck="false" aria-label="Search apps to add">
+      <div id="move-body"></div>
+      <div class="dialog-actions"><span class="spacer"></span><button type="button" id="move-cancel" class="btn">Cancel</button><button type="submit" id="move-save" class="btn primary">Move here</button></div>
+    </form>
+  </dialog>
+
   <dialog id="docker-dialog" aria-labelledby="docker-title">
     <form method="dialog">
       <div class="dk-head"><button type="button" id="docker-back" class="icon-btn" aria-label="Back to all containers" title="Back" hidden>←</button><h2 id="docker-title">Containers</h2></div>
@@ -251,5 +260,6 @@
   <script src="js/bookmarks-ui.js"></script>
   <script src="js/ipinfo-ui.js"></script>
   <script src="js/docker-ui.js"></script>
+  <script src="js/move-ui.js"></script>
 </body>
 </html>

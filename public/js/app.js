@@ -250,7 +250,7 @@ function render() {
   if (!shown && !state.edit) {
     main.append(el('p', 'empty', q ? `No apps match “${state.query}”.`
       : d.remote ? (linkMode(d) === 'home' ? 'No home-network addresses are known yet.' : 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.')
-        : tabsOn && items.length ? `Nothing on this page yet.${d.readOnly ? '' : ' Press Edit to add a group here, or to move one here with its page menu.'}` : 'No apps found yet.'));
+        : tabsOn && items.length ? `Nothing on this page yet.${d.readOnly ? '' : ' Press Edit to add a group here, then + Add apps to fill it.'}` : 'No apps found yet.'));
   }
   renderStats(d);
   tilesNeedUsage(); // first look after opening the page
@@ -283,7 +283,7 @@ function render() {
   // Group suggestions for the editor
   const dl = $('#group-list');
   dl.replaceChildren(...order.map((g) => {
-    const o = document.createElement('option'); o.value = g; return o;
+    const o = document.createElement('option'); o.value = g; if (tabsOn) o.label = `on ${pageOf(g)}`; return o;
   }));
 
   const running = d.apps.filter((a) => a.state === 'running').length;
@@ -361,7 +361,10 @@ function groupSection(g, list, idx, order) {
     grip.title = state.data.pageLayout === 'free' ? `Drag to place “${g}” anywhere` : `Drag to reorder “${g}”`;
     grip.setAttribute('aria-hidden', 'true');
     const pageSel = pageSelect(g);
-    head.append(grip, name, count, el('span', 'spacer'), ...(pageSel ? [pageSel] : []), layout, up, down, del);
+    const more = el('button', 'btn small add-apps', '+ Add apps'); more.type = 'button';
+    more.title = `Move apps into “${g}” from any group or page`;
+    more.addEventListener('click', () => addAppsOpen(g));
+    head.append(grip, name, count, el('span', 'spacer'), more, ...(pageSel ? [pageSel] : []), layout, up, down, del);
     if (state.data.pageLayout === 'free') freeDrag(grip, section, 'move');
     else orderDrag(grip, section, g, order);
     section.append(head);
@@ -383,7 +386,7 @@ function groupSection(g, list, idx, order) {
     if (!state.edit) attachTip(li, i);
     grid.append(li);
   }
-  if (state.edit && !list.length) grid.append(el('li', 'drop-hint', 'Drag apps here'));
+  if (state.edit && !list.length) grid.append(el('li', 'drop-hint', 'Drag apps here, or use + Add apps'));
   section.append(grid);
   if (state.edit) makeDropTarget(section, g);
   if (state.edit && state.data.pageLayout === 'free') {
@@ -1009,6 +1012,7 @@ function renderTabs(pages, on, order, byGroup, pageOf) {
     const has = order.some((g) => pageOf(g) === p && byGroup.get(g).length);
     if (!has && state.data.remote) b.hidden = true;
     b.addEventListener('click', () => { showPage(p); render(); });
+    tabDrop(b, p);
     nav.append(b);
   }
 }
@@ -1522,7 +1526,7 @@ $('#editor-reset').addEventListener('click', resetEditor);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
 // Don't refresh under the user while they're typing in an edit field or dragging a tile.
-const busy = () => !!npmState.renaming || $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open || $('#docker-dialog').open ||
+const busy = () => !!npmState.renaming || $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open || $('#docker-dialog').open || $('#move-dialog').open ||
   (document.activeElement && document.activeElement.matches('#title-input, #page-layout, #groups input, #groups select'));
 // No automatic refreshing while editing; the page only changes when you do something.
 setInterval(() => { if (!document.hidden && !state.edit && !busy()) load(true); }, POLL_MS);
