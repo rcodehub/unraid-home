@@ -1478,3 +1478,18 @@ test('tile look: saved, checked, stored as differences only, the same for the in
   assert.equal(w('running', 'Up 1 hour (unhealthy)', 'unhealthy'), 'Unhealthy');
   assert.equal(w('running', ''), 'Running');
 });
+
+test('an empty page keeps its tab at home, in and out of Edit mode, but not over the internet', () => {
+  const src = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const fn = /^function renderTabs\([\s\S]*?^}/m.exec(src)[0];
+  const el = (tag, cls, text) => ({ text, hidden: false, kids: [], classList: { add() {} }, setAttribute() {}, addEventListener() {}, append(k) { this.kids.push(k); }, replaceChildren() { this.kids = []; } });
+  const tabs = (remote, edit) => {
+    const nav = el();
+    const state = { page: 'Work', query: '', edit, data: { remote } };
+    require('node:vm').runInNewContext(`${fn}\nrenderTabs(['Home', 'Work'], true, ['Apps'], new Map([['Apps', [1]]]), () => 'Home');`, { $: () => nav, el, state, Map });
+    return nav.kids.filter((b) => !b.hidden).map((b) => b.text);
+  };
+  assert.deepEqual(tabs(false, false), ['Home', 'Work']);
+  assert.deepEqual(tabs(false, true), ['Home', 'Work']);
+  assert.deepEqual(tabs(true, false), ['Home']);
+});

@@ -17,6 +17,7 @@ Added
 
 Fixed
 - **New groups land on the page you're on.** A group added while looking at a second page went to the first page instead. The same happened when you typed a new group name while editing a tile. Adding a page now also takes you to it.
+- **An empty page keeps its tab.** A new page with nothing on it disappeared from the top of the page after pressing Done. It now stays, and says that it is empty. Over the internet, empty pages are still left out.
 
 Changed
 - **A leaner, more up-to-date image.** The container now runs on Node.js 26 (the current long-term-support line, up from 22), installs Alpine's latest security updates when it's built, and no longer includes npm and npx. The homepage never used them (it has no add-on packages), but they made up much of what vulnerability scanners such as Docker Scout reported for the image. Nothing changes in how the homepage works.

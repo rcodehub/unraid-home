@@ -249,7 +249,8 @@ function render() {
   if (free) { main.append(host); layoutFree(host); } else if (state.ro) { state.ro.disconnect(); state.ro = null; }
   if (!shown && !state.edit) {
     main.append(el('p', 'empty', q ? `No apps match “${state.query}”.`
-      : d.remote ? (linkMode(d) === 'home' ? 'No home-network addresses are known yet.' : 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.') : 'No apps found yet.'));
+      : d.remote ? (linkMode(d) === 'home' ? 'No home-network addresses are known yet.' : 'Nothing is shared for remote access yet. On your home network, edit an app and fill in its Remote URL.')
+        : tabsOn && items.length ? `Nothing on this page yet.${d.readOnly ? '' : ' Press Edit to add a group here, or to move one here with its page menu.'}` : 'No apps found yet.'));
   }
   renderStats(d);
   if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmPointer(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
@@ -1002,9 +1003,10 @@ function renderTabs(pages, on, order, byGroup, pageOf) {
     const active = p === state.page;
     b.setAttribute('aria-selected', String(active));
     if (active) b.classList.add('active');
-    // Over the internet, hide pages with nothing to show.
+    // Over the internet, hide pages with nothing to show. At home an empty page keeps its tab, or a page you
+    // just made would seem to be gone.
     const has = order.some((g) => pageOf(g) === p && byGroup.get(g).length);
-    if (!has && !state.edit) b.hidden = true;
+    if (!has && state.data.remote) b.hidden = true;
     b.addEventListener('click', () => { showPage(p); render(); });
     nav.append(b);
   }

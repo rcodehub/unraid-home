@@ -111,7 +111,7 @@ Optional and **off by default**. Set `DOCKER_CONTROLS=true` and every app tile g
 This needs more access than the rest of the app: starting and stopping containers is a *write* call to the Docker API, so the app can now change your containers, not only read them. The `:ro` flag on the socket mount does **not** limit this (Docker ignores it for API calls); that is true of the socket mount in general. If you point `DOCKER_HOST` at a socket proxy, it must allow it: for [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) set `CONTAINERS=1`, `POST=1` and `ALLOW_START=1`, `ALLOW_STOP=1`, `ALLOW_RESTARTS=1` (and keep everything else off). Leave `DOCKER_CONTROLS` off if you don't want the page to have this power.
 
 ## Pages, pins, icons, backup, app install
-- **Pages**: Edit mode > Pages. Add a second page and tabs appear; a new group goes on the page you're looking at, and each group has a page menu in its header to move it. Search looks across every page.
+- **Pages**: Edit mode > Pages. Add a second page and tabs appear; a new group goes on the page you're looking at, and each group has a page menu in its header to move it. A page with nothing on it still has its tab at home, but not over the internet. Search looks across every page.
 - **Pin** (the star in Edit mode) puts a tile in a Pinned row on every page.
 - **Upload an icon** in the tile editor (PNG, JPEG, WebP, GIF up to 512 KB; stored in `/config/icons`).
 - **Backup**: Export / Import settings in Edit mode (a `settings.json.bak` is made before an import). Passwords, 2FA and uploaded images live in `/config`; back that folder up (Unraid's appdata backup does).
