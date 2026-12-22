@@ -42,6 +42,16 @@ Also in Edit mode:
 - **Group order** — in stacked and side-by-side, drag a group's ⠿ handle onto another group to reorder (or use ↑ / ↓, which also work on a phone).
 - **Moving tiles** — **+ Add apps** on a group lists every app from all groups and pages; tick the ones you want and they move there together. Or drag a tile onto another group, or onto another page's **tab** to choose a group on that page. You can also open a tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
 
+## Which addresses the tiles open
+
+When your apps have more than one kind of address, **Open apps by** appears at the top. It shows how many apps each choice has, and a line below says where those links work:
+
+- **Home network** — the server's own addresses. Works at home.
+- **Tailnet** — Tailscale addresses. Works on any device on your tailnet ([setup](internet-access.md#tailscale-tailnet-links)).
+- **Internet** — your public addresses. Works anywhere.
+
+Only choices that have apps are listed; with one kind of address the row isn't there. The page starts on the kind that suits where you are, and remembers what you pick for each place. In Edit mode all tiles show.
+
 ## How tiles look
 
 **Theme → Tiles** changes the tiles themselves. It works with every colour theme, applies to everyone who opens the page, and previews as you go; **Save** keeps it, **Discard** puts it back. Start from a ready-made look, then adjust:

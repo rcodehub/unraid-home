@@ -864,7 +864,7 @@ async function buildPayload(ctx) {
       auto: npm.configured && CFG.npmAutoSync, scope: CFG.npmAutoScope, minutes: CFG.npmSyncMinutes,
     },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, locked: !!(ctx && ctx.locked && !ctx.canEdit), remote, auth: ctx ? sec.status(ctx) : { enabled: false },
-    remoteLinks,
+    remoteLinks, homeInternetLinks: !remote && CFG.homeInternetLinks,
     // here = this visitor comes from a tailnet address: only decides which links the page starts on.
     tailnet: CFG.tailnetLinks && [...shownApps, ...shownLinks].some((x) => x.tailnetUrl || x.tailnetNeedsName)
       ? { here: tailnet.fromTailnet(ctx && ctx.ip), needsName: remote ? 0 : shownApps.filter((a) => a.tailnetNeedsName && !a.hidden).length } : null,

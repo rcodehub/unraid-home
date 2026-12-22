@@ -1628,3 +1628,26 @@ test('tailnet: links appear once the name is known, can be set per tile, and sta
   assert.equal(h.apps.some((a) => a.tailnetUrl), false);
   await opt({ TAILNET_LINKS: null, TAILNET_NAME: null });
 });
+
+test('open apps by: what there is to choose from, and where the page starts', () => {
+  const src = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const code = src.slice(src.indexOf('const onServer = '), src.indexOf('const allItems = '));
+  const run = (hostname, d, choices = {}, edit = false) => {
+    const box = { location: { hostname }, localStorage: { getItem: (k) => choices[k] || null }, state: { edit } };
+    require('node:vm').runInNewContext(`${code}\nthis.out = (d) => ({ modes: linkModes(d), mode: linkMode(d), urls: itemsBy(d, linkMode(d)).map((i) => i.url) });`, box);
+    return JSON.parse(JSON.stringify(box.out(d)));
+  };
+  const a = { url: 'http://[HOST]:1/', remoteUrl: 'https://a.example.com', internet: true, tailnetUrl: 'https://a.t.ts.net/' }, b = { url: 'http://[HOST]:2/', remoteUrl: 'https://b.example.com', internet: false };
+  const lan = { remote: false, homeInternetLinks: true, tailnet: { here: false }, apps: [a, b], links: [] };
+  assert.deepEqual(run('192.168.1.5', lan), { modes: ['home', 'tailnet', 'internet'], mode: 'home', urls: [a.url, b.url] });
+  assert.deepEqual(run('192.168.1.5', lan, { 'uh-linkmode-home': 'internet' }).urls, [a.remoteUrl]); // b has no working one
+  assert.equal(run('192.168.1.5', lan, { 'uh-linkmode-home': 'internet' }, true).mode, 'home'); // editing shows every tile
+  assert.equal(run('tower.t.ts.net', lan, { 'uh-linkmode-home': 'home' }).mode, 'tailnet');
+  assert.deepEqual(run('192.168.1.5', { ...lan, homeInternetLinks: false, tailnet: null }, { 'uh-linkmode-home': 'internet' }), { modes: ['home'], mode: 'home', urls: [a.url, b.url] });
+  const away = { remote: true, remoteLinks: { lan: true, home: false }, tailnet: null, apps: [{ url: a.remoteUrl, internet: true, lanUrl: 'http://192.168.1.5:1/' }], links: [] };
+  assert.deepEqual(run('home.example.com', away), { modes: ['home', 'internet'], mode: 'internet', urls: [a.remoteUrl] });
+  assert.equal(run('home.example.com', { ...away, remoteLinks: { lan: true, home: true } }).mode, 'home');
+  assert.deepEqual(run('home.example.com', { ...away, remoteLinks: { lan: false } }).modes, ['internet']);
+  assert.deepEqual(run('home.example.com', { ...away, remoteLinks: null, apps: [] }), { modes: ['internet'], mode: 'internet', urls: [] });
+  assert.deepEqual(run('home.example.com', { ...away, apps: [{ url: '', internet: false, lanUrl: 'http://192.168.1.5:2/' }] }), { modes: ['home'], mode: 'home', urls: ['http://192.168.1.5:2/'] });
+});

@@ -69,7 +69,8 @@ Almost every option is set on the **Settings page** (above), which is where to c
 | `REMOTE_DOMAIN` | *(blank)* | Main domain; apps get a Remote URL from it (also editable in Edit mode) |
 | `REMOTE_URL_TEMPLATE` | `https://{name}.{domain}` | Pattern for those automatic Remote URLs |
 | `REMOTE_ONLY_PROXIED` | `true` | With NPM set up, an automatic address only shows on the remote view (and in the bookmarks file) when NPM has a proxy host for it |
-| `REMOTE_LAN_LINKS` | `true` | Signed in over the internet: offer the Internet / Home network links switch |
+| `REMOTE_LAN_LINKS` | `true` | Signed in over the internet: offer Home network under **Open apps by** |
+| `HOME_INTERNET_LINKS` | `true` | At home: offer Internet under **Open apps by**, when an app has an internet address |
 | `UPTIME_CHECKS` / `UPTIME_MINUTES` | `true` / `5` | Check Remote URLs and show status dots |
 | **Visitor history** | | |
 | `ANALYTICS` | `true` | Keep the visitor/security history in `/config/analytics` |

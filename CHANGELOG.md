@@ -5,10 +5,11 @@ Newest first. Changes are grouped by release date: each heading names the last v
 ## 1.21.0 — 2026-12-22
 
 Added
-- **Tailnet links.** If you use Tailscale, a **Home network / Tailnet** switch at the top changes every tile to its tailnet address and lists only the apps that have one. Apps that use Unraid's **Use Tailscale** option or **TSDProxy** are found by themselves, with whatever host name you gave them; you enter your tailnet's name once (**Settings → Reaching apps from the internet → Tailnet name**).
+- **Tailnet links.** If you use Tailscale, **Open apps by → Tailnet** at the top changes every tile to its tailnet address and lists only the apps that have one. Apps that use Unraid's **Use Tailscale** option or **TSDProxy** are found by themselves, with whatever host name you gave them; you enter your tailnet's name once (**Settings → Reaching apps from the internet → Tailnet name**).
   - Opened over your tailnet, the page starts on Tailnet links. Your choice is remembered separately for home, tailnet and internet.
   - Each tile has a **Tailnet URL** for anything set up another way, or to correct a name. Enter `-` to leave an app out.
   - Over the internet, tailnet addresses are only shown after signing in with the password, like home-network ones. Without Tailscale nothing changes, and **Offer tailnet links** turns it off.
+- **One clear switch for links.** **Open apps by** has its own row with Home network, Tailnet and Internet, how many apps each has, and where those links work. **Internet** is now there at home too, to try your public addresses or copy one; turn that off with **At home: offer internet links**. The row only appears when there is something to choose.
 
 ## 1.20.0 — 2026-12-21
 
