@@ -21,7 +21,8 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
-### 2026-12-21 — 1.18.0
+### 2026-12-21 — 1.18.1
+- Fixed: a group added on a second page went to the first page.
 - New Tiles tab under Theme: bigger icons, icon above the text, status and title on their own lines, and eight ready-made looks.
 - Runs on Node.js 26 with Alpine's latest security updates, and without npm, which it never used: far fewer reported vulnerabilities.
 

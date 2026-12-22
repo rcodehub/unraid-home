@@ -127,6 +127,16 @@ test('pages, pinning, group assignment', async () => {
   const after = (await c('GET', '/api/home')).json;
   assert.equal(after.groupPages[g], 'Media');
   assert.equal(after.apps[0].pinned, true);
+  // A group added while looking at a page lands on that page; one that exists already isn't moved.
+  assert.deepEqual((await c('POST', '/api/groups', { name: 'New here', page: 'Media' })).json, { ok: true, name: 'New here', isNew: true, page: 'Media' });
+  assert.equal((await c('POST', '/api/groups', { name: 'New here', page: 'Home' })).json.page, 'Media');
+  assert.equal((await c('POST', '/api/groups', { name: 'First page', page: 'Home' })).json.page, 'Home');
+  assert.equal((await c('POST', '/api/groups', { name: 'Lost', page: 'Nope' })).status, 400);
+  const pages = (await c('GET', '/api/home')).json;
+  assert.equal(pages.groupPages['New here'], 'Media');
+  assert.equal(pages.groupPages['First page'], undefined);
+  assert.equal(pages.groups.includes('Lost'), false);
+  for (const n of ['New here', 'First page']) assert.equal((await c('POST', '/api/groups/delete', { name: n, moveTo: 'Apps' })).status, 200);
   assert.equal((await c('POST', '/api/pages/delete', { name: 'Media' })).status, 200);
   assert.deepEqual((await c('GET', '/api/home')).json.pages, []);
 });

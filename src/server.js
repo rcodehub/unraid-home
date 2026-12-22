@@ -1778,7 +1778,7 @@ async function handleApi(req, res, rawPath, ctx) {
     if (settings.pages.length >= MAX_PAGES) throw new HttpError(400, `At most ${MAX_PAGES} pages`);
     settings.pages = settings.pages.length ? [...settings.pages, name] : ['Home', name];
     await saveSettings();
-    return send(res, 201, { ok: true });
+    return send(res, 201, { ok: true, name });
   }
   if (rawPath === '/api/pages/rename' && m === 'POST') {
     const b = await readJson(req);
@@ -1874,14 +1874,18 @@ async function handleApi(req, res, rawPath, ctx) {
 
   // POST /api/groups  { "name": "Media" }  — create a (possibly empty) group at the end
   if (rawPath === '/api/groups' && m === 'POST') {
-    const name = requireGroupName((await readJson(req)).name);
-    if (!settings.groups.includes(name)) {
-      // Pin the current order first so the new group lands at the end, not sorted in.
-      const current = (await buildPayload()).groups;
-      settings.groups = uniqueGroups([...current, name]);
-    }
+    const b = await readJson(req);
+    const name = requireGroupName(b.name);
+    // The page it was added from. One that is already there stays on its own page.
+    const page = b.page === undefined || !settings.pages.length ? '' : cleanGroupName(b.page);
+    if (page && !settings.pages.includes(page)) throw new HttpError(400, 'No such page');
+    // Pin the current order first so the new group lands at the end, not sorted in.
+    const current = (await buildPayload()).groups;
+    const isNew = !current.includes(name);
+    if (!settings.groups.includes(name)) settings.groups = uniqueGroups([...current, name]);
+    if (isNew) { if (page && page !== settings.pages[0]) settings.groupPages[name] = page; else delete settings.groupPages[name]; }
     await saveSettings();
-    return send(res, 201, { ok: true, name });
+    return send(res, 201, { ok: true, name, isNew, page: settings.groupPages[name] || settings.pages[0] || '' });
   }
 
   // PUT /api/bookmarks/order  { "order": ["@home", "unraid", "plex", ...] }  — the bookmark order ([] = A to Z)

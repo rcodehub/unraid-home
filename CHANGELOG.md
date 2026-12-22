@@ -2,9 +2,9 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.18.0 — 2026-12-21
+## 1.18.1 — 2026-12-21
 
-Covers 1.17.3 and 1.18.0.
+Covers 1.17.3, 1.18.0 and 1.18.1.
 
 Added
 - **Choose how your tiles look.** **Theme** has a new **Tiles** tab. Start from one of eight ready-made looks (Classic, Large icons, Stacked, Launcher, Showcase, Icons only, Status strip, Outline), then adjust it while the page changes in front of you:
@@ -14,6 +14,9 @@ Added
   - **Tiles**: a card, an outline or no box, and how wide they are.
 
   It is separate from the colour theme, so switching theme keeps it. Nothing changes until you pick something.
+
+Fixed
+- **New groups land on the page you're on.** A group added while looking at a second page went to the first page instead. The same happened when you typed a new group name while editing a tile. Adding a page now also takes you to it.
 
 Changed
 - **A leaner, more up-to-date image.** The container now runs on Node.js 26 (the current long-term-support line, up from 22), installs Alpine's latest security updates when it's built, and no longer includes npm and npx. The homepage never used them (it has no add-on packages), but they made up much of what vulnerability scanners such as Docker Scout reported for the image. Nothing changes in how the homepage works.

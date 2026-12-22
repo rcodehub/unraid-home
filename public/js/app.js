@@ -937,9 +937,21 @@ function newGroupForm() {
     e.preventDefault();
     const name = input.value.trim();
     if (!name) { input.focus(); return; }
-    await act(() => api('POST', 'api/groups', { name }));
+    await act(() => addGroup(name));
   });
   return form;
+}
+
+// A new group belongs on the page you are looking at.
+const currentPage = () => { const p = (state.data && state.data.pages) || []; return p.length > 1 && p.includes(state.page) ? state.page : undefined; };
+async function addGroup(name) {
+  const page = currentPage();
+  const r = await api('POST', 'api/groups', { name, page });
+  if (!r.isNew && page && r.page !== page) toast(`“${r.name}” is already on the page “${r.page}”. Its page menu there can move it.`);
+}
+function showPage(p) {
+  state.page = p;
+  try { localStorage.setItem('uh-page', p); } catch { /* ignore */ }
 }
 
 async function act(fn) {
@@ -993,7 +1005,7 @@ function renderTabs(pages, on, order, byGroup, pageOf) {
     // Over the internet, hide pages with nothing to show.
     const has = order.some((g) => pageOf(g) === p && byGroup.get(g).length);
     if (!has && !state.edit) b.hidden = true;
-    b.addEventListener('click', () => { state.page = p; try { localStorage.setItem('uh-page', p); } catch { /* ignore */ } render(); });
+    b.addEventListener('click', () => { showPage(p); render(); });
     nav.append(b);
   }
 }
@@ -1370,6 +1382,8 @@ async function saveEditor(e) {
   body.hidden = f.elements.hidden.checked;
   body.pinned = f.elements.pinned.checked;
   try {
+    // A group typed here for the first time is made first, so it lands on this page and not the first one.
+    if (body.group && currentPage() && !(state.data.groups || []).includes(body.group)) await addGroup(body.group);
     if (i.kind === 'app') await api('PUT', `api/apps/${encodeURIComponent(i.id)}`, body);
     else if (i.id) await api('PUT', `api/links/${encodeURIComponent(i.id)}`, body);
     else await api('POST', 'api/links', body);
@@ -1774,7 +1788,7 @@ function pagesBox(d) {
   const input = el('input'); input.placeholder = 'New page name'; input.maxLength = 30; input.setAttribute('aria-label', 'New page name');
   const add = el('button', 'btn', 'Add page'); add.type = 'submit';
   form.append(input, add);
-  form.addEventListener('submit', (e) => { e.preventDefault(); const name = input.value.trim(); if (name) act(() => api('POST', 'api/pages', { name })); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); const name = input.value.trim(); if (name) act(async () => showPage((await api('POST', 'api/pages', { name })).name)); });
   box.append(form);
   return box;
 }
