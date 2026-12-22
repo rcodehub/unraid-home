@@ -304,6 +304,16 @@ const TILE_LOOK = {
   detail: [true],
   status: ['end', ['end', 'corner', 'icon', 'name', 'above', 'below', 'edge', 'none']],
   statusText: ['none', ['none', 'state', 'uptime']],
+  // 'theme' = whatever the colour theme says
+  border: ['theme', ['theme', 'none', 'thin', 'medium', 'thick']],
+  borderStyle: ['solid', ['solid', 'dashed', 'dotted', 'double']],
+  borderColor: ['theme', ['theme', 'accent', 'status', 'strong', 'custom']],
+  borderHex: ['#e8590c', 'colour'],
+  shade: ['none', ['none', 'flat', 'fade']],
+  shadeColor: ['accent', ['accent', 'status', 'neutral', 'custom']],
+  shadeHex: ['#e8590c', 'colour'],
+  shadeStrength: [14, 4, 40], // %
+  shadow: ['theme', ['theme', 'none', 'soft', 'strong', 'raised', 'glow']],
 };
 function cleanTiles(v, strict) {
   const out = {};
@@ -316,7 +326,8 @@ function cleanTiles(v, strict) {
       if (Number.isFinite(x) && !(k === 'width' && x <= 0)) x = Math.min(b, Math.max(a, x));
       else if (k === 'width' && x <= 0) x = 0;
     }
-    const ok = typeof def === 'boolean' ? typeof x === 'boolean' : typeof def === 'number' ? !Number.isNaN(x) : a.includes(x);
+    if (a === 'colour') x = cleanColor(x);
+    const ok = a === 'colour' ? !!x : typeof def === 'boolean' ? typeof x === 'boolean' : typeof def === 'number' ? !Number.isNaN(x) : a.includes(x);
     if (!ok) { if (strict) throw new HttpError(400, `Bad value for "${k}"`); continue; }
     if (x !== def) out[k] = x;
   }

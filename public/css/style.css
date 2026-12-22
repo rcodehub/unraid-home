@@ -138,7 +138,7 @@ main { flex: 1; padding: 8px 24px 24px; }
   padding: var(--tile-pad); min-height: var(--tile-minh);
   background: color-mix(in srgb, var(--surface) var(--tile-alpha), transparent);
   -webkit-backdrop-filter: blur(var(--tile-blur)); backdrop-filter: blur(var(--tile-blur));
-  border: var(--bw) solid var(--border); border-radius: var(--radius);
+  border: var(--tb-w, var(--bw)) var(--tb-style, solid) var(--tb-c, var(--border)); border-radius: var(--radius);
   box-shadow: var(--shadow);
   color: inherit; text-decoration: none;
   transition: transform .12s ease, border-color .12s ease;
@@ -146,7 +146,7 @@ main { flex: 1; padding: 8px 24px 24px; }
 .tile:hover { border-color: var(--accent); transform: translateY(-1px); }
 .tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .tile.no-url { cursor: default; }
-.tile.no-url:hover { transform: none; border-color: var(--border); }
+.tile.no-url:hover { transform: none; border-color: var(--tb-c, var(--border)); }
 .tile[data-state="exited"], .tile[data-state="created"], .tile[data-state="dead"] { opacity: .6; }
 .tile.is-hidden { opacity: .35; border-style: dashed; }
 
@@ -271,6 +271,31 @@ body.editing .grid.layout-row { padding-top: 12px; }
 body.editing .frame-plain .tile:not(:hover) { border-color: var(--border); border-style: dashed; }
 html.has-bg .frame-plain .tile .name, html.has-bg .frame-plain .tile .sub, html.has-bg .frame-outline .tile .name, html.has-bg .frame-outline .tile .sub { color: var(--text); text-shadow: 0 0 2px var(--bg), 0 0 4px var(--bg), 0 0 10px var(--bg); }
 
+/* Border, shading and shadow. Set on the tile, not the list, so "by status" sees each tile's own --st. The
+   same classes colour the little drawings in the panel. */
+.bc-accent .tile, .sk.bc-accent { --tb-c: var(--accent); }
+.bc-status .tile { --tb-c: var(--st); }
+.sk.bc-status { --tb-c: var(--ok); }
+.bc-strong .tile { --tb-c: color-mix(in srgb, var(--text) 70%, var(--surface)); }
+.bc-custom .tile { --tb-c: var(--tb-hex); }
+.sc-accent .tile, .sk.sc-accent { --shade: var(--accent); }
+.sc-status .tile { --shade: var(--st); }
+.sk.sc-status { --shade: var(--ok); }
+.sc-neutral .tile, .sk.sc-neutral { --shade: var(--text); }
+.sc-custom .tile { --shade: var(--shade-hex); }
+.tile[data-state="link"] { --st: var(--border); } /* a link has no state to show */
+.shade-flat .tile, .shade-fade .tile, .sk.shade-flat, .sk.shade-fade { --tint: color-mix(in srgb, color-mix(in srgb, var(--shade) var(--shade-p), var(--surface)) var(--tile-alpha), transparent); }
+.shade-flat .tile, .sk.shade-flat { background: var(--tint); }
+.shade-fade .tile, .sk.shade-fade { background: linear-gradient(155deg, var(--tint), color-mix(in srgb, var(--surface) var(--tile-alpha), transparent) 75%); background-origin: border-box; }
+.shadow-none .tile { box-shadow: none; }
+.shadow-soft .tile { box-shadow: 0 1px 3px rgb(0 0 0 / .12), 0 3px 10px rgb(0 0 0 / .08); }
+.shadow-strong .tile { box-shadow: 0 6px 18px rgb(0 0 0 / .26), 0 2px 4px rgb(0 0 0 / .16); }
+.shadow-raised .tile, .sk.shadow-raised { box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent), inset 0 -2px 0 rgb(0 0 0 / .1), 0 2px 0 color-mix(in srgb, var(--border) 60%, rgb(0 0 0 / .4)), 0 5px 12px rgb(0 0 0 / .14); }
+:root[data-mode="dark"] .shadow-raised .tile, :root[data-mode="dark"] .sk.shadow-raised { box-shadow: inset 0 1px 0 rgb(255 255 255 / .14), inset 0 -2px 0 rgb(0 0 0 / .3), 0 2px 0 rgb(0 0 0 / .5), 0 6px 14px rgb(0 0 0 / .4); }
+.shadow-glow .tile { box-shadow: 0 0 14px color-mix(in srgb, var(--tb-c, var(--accent)) 38%, transparent); }
+.shadow-glow .tile:hover { box-shadow: 0 0 22px color-mix(in srgb, var(--tb-c, var(--accent)) 60%, transparent); }
+.sk.shadow-glow { box-shadow: 0 0 9px color-mix(in srgb, var(--tb-c, var(--accent)) 60%, transparent); }
+
 /* behind the icon */
 .ib-circle .icon { border-radius: 50%; }
 .ib-circle .icon img { width: 64%; height: 64%; }
@@ -287,8 +312,8 @@ html.has-bg .frame-plain .tile .name, html.has-bg .frame-plain .tile .sub, html.
 .icon-box .upd { position: absolute; top: -6px; left: -8px; margin: 0; }
 .st-corner .tile > .dot { position: absolute; top: 9px; right: 9px; }
 .name > .dot { display: inline-block; margin: 0 9px 0 3px; vertical-align: .08em; }
-.edge { position: absolute; background: var(--st); left: calc(var(--bw) * -1); top: 20%; bottom: 20%; width: 4px; border-radius: 0 4px 4px 0; }
-.tiles-above .edge { left: 32%; right: 32%; top: auto; bottom: calc(var(--bw) * -1); width: auto; height: 4px; border-radius: 4px 4px 0 0; }
+.edge { position: absolute; background: var(--st); left: calc(var(--tb-w, var(--bw)) * -1); top: 20%; bottom: 20%; width: 4px; border-radius: 0 4px 4px 0; }
+.tiles-above .edge { left: 32%; right: 32%; top: auto; bottom: calc(var(--tb-w, var(--bw)) * -1); width: auto; height: 4px; border-radius: 4px 4px 0 0; }
 .status {
   display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 100%;
   padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 12px; line-height: 18px; font-weight: 500;
@@ -308,7 +333,7 @@ html.has-bg .frame-plain .status, html.has-bg .frame-outline .status { backgroun
 /* the copy button moves out of the way of all that */
 .grid:not(.st-end) > li.has-copy .copy-btn { right: 10px; }
 .grid:not(.st-end) > li.has-copy .tile .text { padding-right: 24px; }
-.frame-outline .copy-btn:not(:hover), .frame-plain .copy-btn:not(:hover) { background: none; }
+.shade-flat .copy-btn:not(:hover), .shade-fade .copy-btn:not(:hover), .frame-outline .copy-btn:not(:hover), .frame-plain .copy-btn:not(:hover) { background: none; }
 .grid.tiles-above > li.has-copy .copy-btn { right: auto; left: 6px; top: 6px; transform: none; opacity: 0; }
 .grid.tiles-above > li.has-copy .tile .text { padding-right: 0; }
 .st-end.st-words > li.has-copy .copy-btn { right: 6px; top: auto; bottom: 6px; transform: none; opacity: 0; }
@@ -490,7 +515,7 @@ dialog label.check { flex-direction: row; align-items: center; gap: 8px; flex: n
 .tl-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .tl-pane .btn:disabled { opacity: .5; cursor: default; }
 .tl-pane .tp-fields { gap: 12px 10px; }
-.tl-pane .tp-fields [hidden] { display: none; }
+.tl-pane .tp-fields[hidden], .tl-pane .tp-fields [hidden] { display: none; }
 .tl-field { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--muted); }
 .tl-field.wide { grid-column: 1 / -1; }
 .tp-fields label.tl-tick { flex-direction: row; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text); cursor: pointer; }
@@ -502,7 +527,7 @@ dialog label.check { flex-direction: row; align-items: center; gap: 8px; flex: n
   .tl-preview .grid { grid-template-columns: 1fr 1fr; }
 }
 /* the little drawings on the ready-made looks */
-.sk { position: relative; display: flex; align-items: center; gap: 6px; height: 58px; padding: 6px 8px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); overflow: hidden; }
+.sk { position: relative; display: flex; align-items: center; gap: 6px; height: 58px; padding: 6px 8px; border-radius: 7px; background: var(--surface); border: 1px solid var(--tb-c, var(--border)); overflow: hidden; }
 .sk i { display: block; flex: none; }
 .sk-outline { background: transparent; border-color: var(--muted); }
 .sk-plain { background: transparent; border-color: transparent; }

@@ -1449,9 +1449,12 @@ test('tile look: saved, checked, stored as differences only, the same for the in
 
   // Out-of-range sizes are pulled in, unknown keys dropped, wrong values refused without changing anything.
   assert.deepEqual((await c('PUT', '/api/tiles', { iconSize: 9999, width: 10, nameSize: 1, junk: '<b>' })).json.tiles, { iconSize: 128, width: 80, nameSize: 11 });
-  for (const bad of [{ arrange: 'sideways' }, { name: 'yes' }, { iconSize: '64' }, { status: '"><script>' }, { iconBack: 'constructor' }, []]) {
+  for (const bad of [{ arrange: 'sideways' }, { name: 'yes' }, { iconSize: '64' }, { status: '"><script>' }, { iconBack: 'constructor' }, { borderHex: 'red;}' }, { shadeHex: 'url(x)' }, { shadow: 'big' }, []]) {
     assert.equal((await c('PUT', '/api/tiles', bad)).status, 400, JSON.stringify(bad));
   }
+  assert.deepEqual((await c('PUT', '/api/tiles', { iconSize: 128, width: 80, nameSize: 11, border: 'thick', borderColor: 'custom', borderHex: '#ABC', shadeStrength: 99 })).json.tiles,
+    { iconSize: 128, width: 80, nameSize: 11, border: 'thick', borderColor: 'custom', borderHex: '#aabbcc', shadeStrength: 40 });
+  await c('PUT', '/api/tiles', { iconSize: 128, width: 80, nameSize: 11 });
   assert.equal((await tiles()).iconSize, 128);
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).tiles, { iconSize: 128, width: 80, nameSize: 11 });
 

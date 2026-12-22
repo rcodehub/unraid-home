@@ -47,6 +47,8 @@ Also in Edit mode:
 **Theme → Tiles** changes the tiles themselves. It works with every colour theme, applies to everyone who opens the page, and previews as you go; **Save** keeps it, **Discard** puts it back. Start from a ready-made look, then adjust:
 
 - **Arrangement** — the icon **beside** or **above** the text (above: lined up left or centred), the smallest **tile width**, and whether a tile is a **card**, an **outline** or has **no box** until you point at it.
+- **Border** — thickness, line (solid, dashed, dotted, double) and colour: the theme's, the accent, high contrast, one you pick, or **by status** (green running, amber paused or starting, red unhealthy, grey stopped).
+- **Shading and shadow** — tint the tile evenly or fading out from a corner, in the accent, grey, your own colour or by status, with a strength slider; and a soft, strong, raised or glowing shadow. Anything on *Same as theme* follows the colour theme. Shading and shadow need a tile that is a card; a tile with no box has no border either.
 - **Icon** — 24 to 128 px, on a rounded square, circle, square or nothing. Small icon files look soft when enlarged; give the tile a bigger one in Edit mode.
 - **Text** — show or hide the title and the description line, the title size, and whether long titles are cut off or wrap over 2 or 3 lines. A hidden title still shows when you point at the tile.
 - **Status** — where it goes: on the right, in the top corner, on the icon, before the title, on a **new line** above the title or at the bottom, as a coloured edge, or not at all. On the right or on its own line it can also say the state (*Running*, *Stopped*, *Unhealthy*) or how long it has been running. Over the internet it only ever says the state.

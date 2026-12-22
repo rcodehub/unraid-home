@@ -10,6 +10,8 @@
 const TILE_DEFAULTS = {
   arrange: 'beside', align: 'center', width: 0, frame: 'card', iconSize: 42, iconBack: 'rounded',
   name: true, nameSize: 15, nameLines: 1, detail: true, status: 'end', statusText: 'none',
+  border: 'theme', borderStyle: 'solid', borderColor: 'theme', borderHex: '#e8590c',
+  shade: 'none', shadeColor: 'accent', shadeHex: '#e8590c', shadeStrength: 14, shadow: 'theme',
 };
 
 const TILE_PRESETS = [
@@ -21,6 +23,10 @@ const TILE_PRESETS = [
   { id: 'icons', name: 'Icons only', look: { arrange: 'above', iconSize: 72, iconBack: 'none', name: false, detail: false, status: 'icon' } },
   { id: 'strip', name: 'Status strip', look: { iconSize: 48, iconBack: 'none', status: 'edge' } },
   { id: 'outline', name: 'Outline', look: { frame: 'outline', iconBack: 'circle', iconSize: 48, status: 'name' } },
+  { id: 'tinted', name: 'Tinted', look: { iconSize: 48, iconBack: 'none', border: 'none', shade: 'flat', shadow: 'none' } },
+  { id: 'signal', name: 'Status colours', look: { iconSize: 48, iconBack: 'none', status: 'below', statusText: 'state', detail: false, border: 'medium', borderColor: 'status', shade: 'fade', shadeColor: 'status' } },
+  { id: 'raised', name: 'Raised', look: { arrange: 'above', iconSize: 64, iconBack: 'none', nameLines: 2, detail: false, status: 'corner', shade: 'fade', shadeColor: 'neutral', shadeStrength: 10, shadow: 'raised' } },
+  { id: 'neon', name: 'Glow', look: { iconSize: 48, iconBack: 'none', status: 'below', statusText: 'state', detail: false, borderColor: 'accent', shadow: 'glow' } },
 ];
 
 let tileDraft = null; // the look being tried out (unsaved), or null
@@ -52,16 +58,28 @@ function tileLookFor(layout) {
   return l;
 }
 
+const BORDER_PX = { none: 0, thin: 1, medium: 2, thick: 4 };
+
 function dressGrid(ul) {
   const layout = ul.dataset.layout;
   const l = tileLookFor(layout);
   const above = l.arrange === 'above';
   ul.className = ['grid', `layout-${layout}`, `tiles-${l.arrange}`, above && l.align === 'left' && 'align-left', `frame-${l.frame}`,
-    `ib-${l.iconBack}`, `st-${l.status}`, l.statusText !== 'none' && 'st-words', l.nameLines > 1 && 'name-wrap', !l.name && 'no-name'].filter(Boolean).join(' ');
+    `ib-${l.iconBack}`, `st-${l.status}`, l.statusText !== 'none' && 'st-words', l.nameLines > 1 && 'name-wrap',
+    // No box, nothing to draw on it; an outline has a border but no inside.
+    l.frame !== 'plain' && l.borderColor !== 'theme' && `bc-${l.borderColor}`, l.frame === 'card' && l.shade !== 'none' && `shade-${l.shade} sc-${l.shadeColor}`,
+    l.frame === 'card' && l.shadow !== 'theme' && `shadow-${l.shadow}`, !l.name && 'no-name'].filter(Boolean).join(' ');
   const auto = above ? Math.max(l.iconSize + 44, l.name ? Math.round(l.nameSize * 9) : 0, l.detail ? 150 : 0) : 230 + Math.max(0, l.iconSize - 42) + Math.max(0, l.nameSize - 15) * 8 + (l.status === 'end' && l.statusText !== 'none' ? 80 : 0);
   // On a phone, three stacked tiles or two side-by-side ones should fit across.
   const phone = above ? Math.min(auto, Math.max(l.iconSize + 28, l.name ? Math.round(l.nameSize * 6.8) : 0)) : Math.max(160, l.iconSize + 118) + (l.status === 'end' && l.statusText !== 'none' ? 110 : 0);
   const set = (k, v) => ul.style.setProperty(k, v);
+  const px = BORDER_PX[l.border];
+  if (px === undefined || l.frame === 'plain') ul.style.removeProperty('--tb-w');
+  else set('--tb-w', `${l.borderStyle === 'double' && px ? Math.max(3, px) : px}px`); // two lines need three pixels
+  set('--tb-style', l.borderStyle);
+  set('--tb-hex', l.borderHex);
+  set('--shade-hex', l.shadeHex);
+  set('--shade-p', `${l.shadeStrength}%`);
   set('--icon', `${l.iconSize}px`);
   set('--name', `${l.nameSize}px`);
   set('--name-lines', l.nameLines);
@@ -147,7 +165,9 @@ function presetSketch(p) {
   const line = (w, cls) => h('i', { class: `sk-line ${cls || ''}`, style: `width:${w}px` });
   const words = l.statusText !== 'none' ? h('i', { class: 'sk-words' }, dot(), line(12, 'ok')) : dot();
   const text = h('i', { class: 'sk-text' }, l.status === 'name' ? h('i', { class: 'sk-words' }, dot(), line(20)) : l.name ? line(above ? 28 : 26) : null, l.detail ? line(above ? 20 : 18, 'dim') : null, l.status === 'below' ? words : null);
-  return h('span', { class: `sk ${above ? 'sk-above' : ''} ${l.align === 'left' ? 'sk-left' : ''} sk-${l.frame}`, 'aria-hidden': 'true' },
+  const paint = [l.borderColor !== 'theme' && `bc-${l.borderColor}`, l.shade !== 'none' && `shade-${l.shade} sc-${l.shadeColor}`, l.shadow !== 'theme' && `shadow-${l.shadow}`].filter(Boolean).join(' ');
+  const bw = BORDER_PX[l.border];
+  return h('span', { style: `--shade-p:${l.shadeStrength + 6}%${bw === undefined ? '' : `;border-width:${bw}px`}`, class: `sk ${paint} ${above ? 'sk-above' : ''} ${l.align === 'left' ? 'sk-left' : ''} sk-${l.frame}`, 'aria-hidden': 'true' },
     icon, text.childNodes.length ? text : null, l.status === 'end' ? dot() : null, l.status === 'edge' ? h('i', { class: 'sk-edge' }) : null);
 }
 
@@ -187,6 +207,12 @@ function tilesBuild() {
     });
     return field(h('label', { class: wide ? 'wide' : null }, label, sel), when);
   };
+  const colour = (key, label, when) => {
+    const inp = h('input', { type: 'color', 'aria-label': label });
+    inp.addEventListener('input', () => tilesSet({ [key]: inp.value }, true));
+    tlSyncs.push(() => { inp.value = look()[key]; });
+    return field(h('label', {}, label, inp), when);
+  };
   const tick = (key, label) => {
     const cb = h('input', { type: 'checkbox' });
     cb.addEventListener('change', () => tilesSet({ [key]: cb.checked }));
@@ -213,6 +239,21 @@ function tilesBuild() {
       slider('width', 'Tile width', 80, 360, 10, (v) => (v ? `at least ${v}px` : 'Automatic')),
       choice('frame', 'Tile', [['card', 'Card'], ['outline', 'Outline only'], ['plain', 'No box']], null, null, true)),
 
+    ...[h('div', { class: 'tp-sec' }, 'Border'),
+      h('div', { class: 'tp-fields' },
+        choice('border', 'Thickness', [['theme', 'Same as theme'], ['none', 'None'], ['thin', 'Thin'], ['medium', 'Medium'], ['thick', 'Thick']]),
+        choice('borderStyle', 'Line', [['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted'], ['double', 'Double']], (l) => l.border !== 'none'),
+        choice('borderColor', 'Colour', [['theme', 'Same as theme'], ['accent', 'Accent'], ['status', 'By status'], ['strong', 'High contrast'], ['custom', 'Pick one…']], (l) => l.border !== 'none' || l.shadow === 'glow'),
+        colour('borderHex', 'Border colour', (l) => l.borderColor === 'custom' && (l.border !== 'none' || l.shadow === 'glow')))].map((n) => field(n, (l) => l.frame !== 'plain')),
+
+    ...[h('div', { class: 'tp-sec' }, 'Shading and shadow'),
+      h('div', { class: 'tp-fields' },
+        choice('shade', 'Shading', [['none', 'None'], ['flat', 'Even'], ['fade', 'Fading out']]),
+        choice('shadeColor', 'Shade colour', [['accent', 'Accent'], ['status', 'By status'], ['neutral', 'Grey'], ['custom', 'Pick one…']], (l) => l.shade !== 'none'),
+        colour('shadeHex', 'Your colour', (l) => l.shade !== 'none' && l.shadeColor === 'custom'),
+        slider('shadeStrength', 'Strength', 4, 40, 1, (v) => `${v}%`, (l) => l.shade !== 'none'),
+        choice('shadow', 'Shadow', [['theme', 'Same as theme'], ['none', 'None'], ['soft', 'Soft'], ['strong', 'Strong'], ['raised', 'Raised'], ['glow', 'Glow, in the border colour']], null, null, true))].map((n) => field(n, (l) => l.frame === 'card')),
+
     h('div', { class: 'tp-sec' }, 'Icon'),
     h('div', { class: 'tp-fields' },
       slider('iconSize', 'Size', 24, 128, 2, px),
@@ -232,7 +273,7 @@ function tilesBuild() {
         ['above', 'New line, above the title'], ['below', 'New line, at the bottom'], ['edge', 'Coloured edge'], ['none', 'Don’t show']],
       null, (v) => ((v === 'above' || v === 'below') && look().statusText === 'none' ? { statusText: 'state' } : {})),
       choice('statusText', 'Shows', [['none', 'Dot'], ['state', 'Dot and state'], ['uptime', 'Dot and how long']], (l) => STATUS_WORDS.includes(tileLookFor('grid').status))),
-    h('p', { class: 'hint' }, 'This applies with every colour theme, for everyone who opens the page. Groups set to List or Compact keep the icon beside the text. Spacing, corners and shadow are in the theme (Colours, then Customize…).'));
+    h('p', { class: 'hint' }, 'This applies with every colour theme, for everyone who opens the page. Groups set to List or Compact keep the icon beside the text. Spacing and corners are in the theme (Colours, then Customize…).'));
   tilesSync();
 }
 

@@ -2,16 +2,18 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.18.1 — 2026-12-21
+## 1.19.0 — 2026-12-21
 
-Covers 1.17.3, 1.18.0 and 1.18.1.
+Covers 1.17.3, 1.18.0 and 1.19.0.
 
 Added
-- **Choose how your tiles look.** **Theme** has a new **Tiles** tab. Start from one of eight ready-made looks (Classic, Large icons, Stacked, Launcher, Showcase, Icons only, Status strip, Outline), then adjust it while the page changes in front of you:
+- **Choose how your tiles look.** **Theme** has a new **Tiles** tab. Start from one of twelve ready-made looks (Classic, Large icons, Stacked, Launcher, Showcase, Icons only, Status strip, Outline, Tinted, Status colours, Raised, Glow), then adjust it while the page changes in front of you:
   - **Icons** from 24 to 128 px, with a rounded, round or square backing or none, beside the text or above it.
   - **Status** on the right, in the corner, on the icon, before the title, on its own line above the title or at the bottom, or as a coloured edge. It can be a dot, or say *Running*, *Stopped* or *Unhealthy*, or how long the app has been up.
   - **Text**: title size, long titles over two or three lines instead of cut off, and the title or description line can be turned off.
   - **Tiles**: a card, an outline or no box, and how wide they are.
+  - **Border**: thickness, a solid, dashed, dotted or double line, and its colour: the theme's, the accent, high contrast, one you pick, or by status (green, amber, red).
+  - **Shading and shadow**: an even tint or one that fades out, in the accent, grey, a colour you pick or by status, as strong as you like; and a soft, strong, raised or glowing shadow, or none.
 
   It is separate from the colour theme, so switching theme keeps it. Nothing changes until you pick something.
 
