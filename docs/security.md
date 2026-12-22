@@ -30,11 +30,17 @@ A socket proxy is a tiny container that sits in front of the socket and only pas
 | Call | When | Needs |
 |---|---|---|
 | `GET /containers/json?all=1` | every scan | `CONTAINERS=1` |
+| `GET /containers/<name>/json` | restarts and crashes (`DOCKER_ATTENTION`), an app's details (`DOCKER_DETAILS`). The answer includes the app's environment; this app drops it and never sends it to the page | `CONTAINERS=1` |
+| `GET /containers/<name>/stats` | while the Containers window is open, or tiles show CPU, memory or network | `CONTAINERS=1` |
+| `GET /containers/<name>/logs` | only with `DOCKER_LOGS=true`, when you ask for a log | `CONTAINERS=1` |
+| `GET /images/json` | image age, in details and when tiles show the version | `IMAGES=1` (optional) |
+| `GET /events` | with `DOCKER_ACTIVITY` (on by default) | `EVENTS=1` (optional) |
+| `GET /system/df` | when you press Work it out (`DOCKER_DISK`) | `SYSTEM=1` (optional) |
 | `POST /containers/<id>/start` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_START=1` |
 | `POST /containers/<id>/stop` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_STOP=1` |
 | `POST /containers/<id>/restart` | only with `DOCKER_CONTROLS=true` | `POST=1`, `ALLOW_RESTARTS=1` |
 
-Nothing else. No images, no exec, no volumes, no `/info`, no events.
+Nothing else: no exec, no `/info`. Without the optional ones, that part says Docker refused it and the rest works.
 
 **Set it up on Unraid**
 
@@ -43,7 +49,8 @@ Nothing else. No images, no exec, no volumes, no `/info`, no events.
 3. **Set its variables.** Every one of them defaults to off, so you only turn on what you need:
    - `CONTAINERS` = `1`
    - Leave `POST` at `0` unless you want the start/stop/restart buttons. If you do want them, set `POST=1`, `ALLOW_START=1`, `ALLOW_STOP=1`, `ALLOW_RESTARTS=1`.
-   - Leave everything else (`IMAGES`, `NETWORKS`, `VOLUMES`, `EXEC`, `INFO`, `SERVICES`, `TASKS`, `SWARM`, `NODES`, `PLUGINS`, `SYSTEM`, `AUTH`, `SECRETS`, `CONFIGS`, `DISTRIBUTION`, `SESSION`, `BUILD`, `COMMIT`) at `0`.
+   - Optional: `EVENTS`, `SYSTEM` and `IMAGES` = `1` for recent activity, disk space and image age.
+   - Leave everything else (`NETWORKS`, `VOLUMES`, `EXEC`, `INFO`, `SERVICES`, `TASKS`, `SWARM`, `NODES`, `PLUGINS`, `AUTH`, `SECRETS`, `CONFIGS`, `DISTRIBUTION`, `SESSION`, `BUILD`, `COMMIT`) at `0`.
 4. **Don't publish its port.** The proxy listens on 2375 inside the container. Delete the port mapping, or map it to `127.0.0.1` only. Anything that can reach port 2375 gets whatever you allowed above, with no password — the proxy has no authentication of its own, so an exposed 2375 is worse than the socket mount you were trying to avoid.
 5. **Point this app at it.** On the unraid-home container:
    - **Remove** the `/var/run/docker.sock` path mapping entirely.
@@ -61,7 +68,7 @@ Nothing else. No images, no exec, no volumes, no `/info`, no events.
 - **`ALLOWED_HOSTS`** (optional) — only answer to the host names you list; blocks DNS-rebinding tricks.
 - **Connection limits**: header size and timeouts are capped, request bodies and uploads are size-limited (uploads are checked by their real file signature), and only generated file names can be read from `/config/backgrounds`.
 - **Container**: the Unraid template adds `--security-opt=no-new-privileges`. If you want a read-only root filesystem too, add `--read-only --tmpfs /tmp` to Extra Parameters (the app only writes to `/config`).
-- **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). By default this app only calls `GET /containers/json`; with `DOCKER_CONTROLS=true` it also calls start / stop / restart. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
+- **Docker socket**: mounting it gives a container a lot of power even with `:ro` (that flag doesn't restrict the API). By default this app only reads (see the table above); with `DOCKER_CONTROLS=true` it also calls start / stop / restart. For belt-and-braces, run [tecnativa/docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy) with `CONTAINERS=1` and everything else off, and point `DOCKER_HOST` at it instead of mounting the socket.
 - **Keep `/config` private.** It holds the password hash, the session signing key and the encrypted 2FA secret, all mode 600, and it is also where the optional `server-home.env` settings file is read from. Anyone who can **write** into that folder can turn the login off, so don't put the appdata share on an SMB/NFS export that allows guest or public writes. Unraid's default `appdata` share (export off, or private) is fine.
 - **Don't** forward a router port straight to this app; use the tunnel. If you do, the app treats traffic from public addresses as remote (Remote URLs only, no edits), but you lose Cloudflare's protections.
 - Keep the image updated; the build runs on every push, and Unraid's Docker tab shows when an update is ready.

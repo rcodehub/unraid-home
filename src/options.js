@@ -64,6 +64,19 @@ const GROUPS = [
     ],
   },
   {
+    id: 'docker',
+    title: 'Docker details',
+    help: 'What the page shows from Docker besides the apps themselves. All of it is read-only and only on your home network. What appears on the tiles (CPU, memory, network, ports, version) is under Theme → Tiles.',
+    options: [
+      { key: 'DOCKER_ATTENTION', prop: 'dockerAttention', label: 'Point out problems', type: T.BOOL, def: true, help: 'A line at the top when an app is unhealthy, crashed, ran out of memory or keeps restarting. Nothing is shown when all is well.' },
+      { key: 'DOCKER_TOP', prop: 'dockerTop', label: 'Which apps use the most', type: T.BOOL, def: true, help: 'CPU, memory and network per app, in the window that opens from Containers at the top. Measured only while that window is open.' },
+      { key: 'DOCKER_ACTIVITY', prop: 'dockerActivity', label: 'Recent activity', type: T.BOOL, def: true, help: 'Which apps started, stopped, crashed or were updated. With a socket proxy this needs EVENTS=1.' },
+      { key: 'DOCKER_DISK', prop: 'dockerDisk', label: 'Docker disk space', type: T.BOOL, def: true, help: 'How much images, volumes and build cache take up. Worked out only when you press the button. With a socket proxy this needs SYSTEM=1.' },
+      { key: 'DOCKER_DETAILS', prop: 'dockerDetails', label: 'Details for each app', type: T.BOOL, def: true, help: 'Click an app in that window for its image, ports, folders and restarts. Environment variables are never shown.' },
+      { key: 'DOCKER_LOGS', prop: 'dockerLogs', label: 'Logs in the details', type: T.BOOL, def: false, help: 'The last 100 lines. Off to begin with, because some apps print passwords or keys in their log.' },
+    ],
+  },
+  {
     id: 'security',
     title: 'Signing in and access',
     help: 'Who can reach the page, who has to sign in, and how long a sign-in lasts.',

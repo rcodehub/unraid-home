@@ -1496,3 +1496,75 @@ test('an empty page keeps its tab at home, in and out of Edit mode, but not over
   assert.deepEqual(tabs(false, true), ['Home', 'Work']);
   assert.deepEqual(tabs(true, false), ['Home']);
 });
+
+test('docker insights: figures, problems, activity and disk are told right', () => {
+  const x = require('../src/insights');
+  const st = (at, cpu, sys, rx) => x.reading({ read: new Date(at).toISOString(), cpu_stats: { cpu_usage: { total_usage: cpu }, system_cpu_usage: sys }, memory_stats: { usage: 300, stats: { inactive_file: 100 } }, networks: { a: { rx_bytes: rx, tx_bytes: 0 }, b: { rx_bytes: 0, tx_bytes: 0 } } });
+  const a = st(1e12, 0, 0, 0);
+  assert.deepEqual(x.between(a, st(1e12 + 2000, 50, 1000, 4000)), { cpu: 5, mem: 200, rx: 2000, tx: 0 });
+  assert.deepEqual(x.between(null, a), { cpu: null, mem: 200, rx: null, tx: null });
+  assert.equal(x.between(st(1e12, 50, 100, 9000), st(1e12 + 1000, 10, 200, 5)).rx, null); // restarted in between: counters start again
+  assert.equal(x.reading({ cpu_stats: {}, memory_stats: {} }), null);
+
+  const now = Date.parse('2026-12-21T12:00:00Z');
+  const p = (o, i) => { const r = x.problemOf({ id: 'a', name: 'A', status: '', health: '', ...o }, i, now); return r && r.kind; };
+  const ins = (o) => ({ restarts: 0, oom: false, exitCode: 0, started: '2026-12-21T11:00:00Z', finished: 'f', ...o });
+  assert.equal(p({ state: 'running' }, ins()), null);
+  assert.equal(p({ state: 'running', health: 'unhealthy' }, null), 'unhealthy');
+  assert.equal(p({ state: 'running' }, ins({ restarts: 3 })), 'restarts');
+  assert.equal(p({ state: 'running' }, ins({ restarts: 9, started: '2026-12-10T11:00:00Z' })), null); // settled down since
+  assert.equal(p({ state: 'exited', status: 'Exited (143) 1 hour ago' }, null), null); // stopped by someone
+  assert.equal(p({ state: 'exited', status: 'Exited (1) 1 hour ago' }, null), 'crash');
+  assert.equal(p({ state: 'exited' }, ins({ exitCode: 137 })), null);
+  assert.equal(p({ state: 'exited' }, ins({ exitCode: 137, oom: true })), 'oom');
+
+  const ev = (t, name, what, code) => ({ t: t * 1000, name, what, ...(what === 'die' ? { code } : {}) });
+  const say = (...l) => x.tellActivity(l).map((e) => e.text);
+  assert.deepEqual(say(ev(0, 'a', 'die', 0), ev(1, 'a', 'destroy'), ev(2, 'a', 'create'), ev(3, 'a', 'start')), ['Updated or changed']);
+  assert.deepEqual(say(ev(0, 'a', 'die', 143), ev(5, 'a', 'start')), ['Restarted']);
+  assert.deepEqual(say(ev(0, 'a', 'start'), ev(500, 'a', 'die', 1)), ['Stopped with an error (code 1)', 'Started']);
+  assert.deepEqual(say(ev(0, 'a', 'oom'), ev(0, 'a', 'die', 137)), ['Ran out of memory']);
+
+  assert.deepEqual(x.tellDisk({ LayersSize: 10, Images: [{ Containers: 0, Size: 5, SharedSize: 2 }, { Containers: 1, Size: 9 }] })[0], { id: 'images', label: 'Images', size: 10, unused: 3 });
+  assert.deepEqual(x.tellDisk({ ImageUsage: { TotalSize: 10, Reclaimable: 3 } })[0], { id: 'images', label: 'Images', size: 10, unused: 3 });
+  assert.equal(x.plainLog(Buffer.from('plain \u001b[31mred\u001b[0m\n')), 'plain red\n');
+});
+
+test('docker details: each part has its switch, no environment, nothing over the internet', async () => {
+  const c = client(base('open')), away = { 'X-Forwarded-For': '203.0.113.9' };
+  const opt = (o) => c('PUT', '/api/options', { options: o });
+  const over = (await c('GET', '/api/docker/overview')).json;
+  const s = over.usage.find((u) => u.id === 'sonarr');
+  assert.ok(Math.abs(s.cpu - 5) < 1.5, `cpu ${s.cpu}`);
+  assert.equal(s.mem, 150e6);
+  assert.ok(s.rx > 1.5e6 && s.rx < 2.5e6, `rx ${s.rx}`);
+  assert.equal(over.usage.find((u) => u.id === 'plex').rx, null); // host networking
+  assert.deepEqual(over.attention.map((p) => `${p.id} ${p.kind}`).sort(), ['radarr crash', 'sonarr restarts']);
+  assert.ok(over.activity.items.some((e) => e.name === 'sonarr' && e.text === 'Restarted'));
+  assert.equal(over.disk, null); // only when asked for
+  assert.equal((await c('GET', '/api/docker/disk')).json.rows[0].unused, 2e9);
+
+  const d = await c('GET', '/api/docker/app/sonarr');
+  assert.equal(d.status, 200);
+  assert.equal(d.text.includes('do-not-show'), false);
+  assert.equal(d.json.ports.length, 1);
+  assert.equal(d.json.folders[0].from, '/mnt/user/appdata/sonarr');
+  assert.equal((await c('GET', '/api/docker/app/..%2F..%2Finfo')).status, 404);
+
+  // The log is off until it is turned on.
+  assert.equal(d.json.logs, false);
+  assert.equal((await c('GET', '/api/docker/logs/sonarr')).status, 403);
+  await opt({ DOCKER_LOGS: true });
+  assert.equal((await c('GET', '/api/docker/logs/sonarr')).json.log, 'hello from sonarr\n');
+
+  await opt({ DOCKER_LOGS: null, DOCKER_TOP: false, DOCKER_ATTENTION: false, DOCKER_ACTIVITY: false, DOCKER_DISK: false, DOCKER_DETAILS: false });
+  const off = (await c('GET', '/api/docker/overview')).json;
+  assert.deepEqual([off.usage, off.attention, off.activity, off.disk], [null, null, null, null]);
+  for (const u of ['disk', 'app/sonarr']) assert.equal((await c('GET', `/api/docker/${u}`)).status, 403, u);
+  assert.equal((await c('GET', '/api/home')).json.docker.attention, null);
+  await opt({ DOCKER_TOP: null, DOCKER_ATTENTION: null, DOCKER_ACTIVITY: null, DOCKER_DISK: null, DOCKER_DETAILS: null });
+
+  for (const u of ['overview', 'usage', 'disk', 'app/sonarr', 'logs/sonarr']) assert.notEqual((await c('GET', `/api/docker/${u}`, undefined, away)).status, 200, u);
+  const out = await c('GET', '/api/home', undefined, away);
+  if (out.status === 200) { assert.equal(out.json.docker, null); for (const a of out.json.apps) for (const k of ['usage', 'ports', 'version', 'imageCreated']) assert.equal(k in a, false, k); }
+});

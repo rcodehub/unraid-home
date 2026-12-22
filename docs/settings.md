@@ -41,6 +41,8 @@ Almost every option is set on the **Settings page** (above), which is where to c
 | `OPEN_IN_NEW_TAB` | `true` | Open apps in a new tab |
 | `READ_ONLY` | `false` | Require signing in before anything can be changed. Signing in lifts it, so it can always be undone; it does nothing while `AUTH` is off |
 | `DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker address, or `tcp://socket-proxy:2375` |
+| `DOCKER_ATTENTION` / `DOCKER_TOP` / `DOCKER_ACTIVITY` / `DOCKER_DISK` / `DOCKER_DETAILS` | `true` | Parts of the Containers window: problems, busiest apps, recent activity, disk space, details per app (LAN only, read-only) |
+| `DOCKER_LOGS` | `false` | Adds the last 100 log lines to an app's details. Some apps print passwords in their log |
 | `DOCKER_CONTROLS` | `false` | `true` = start / stop / restart buttons on tiles (LAN only; needs Docker write access) |
 | `ICON_CDN` | dashboard-icons | Icon source; `{name}` = image name; blank disables |
 | `CACHE_SECONDS` | `5` | Minimum time between Docker scans |

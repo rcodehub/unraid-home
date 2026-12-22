@@ -17,6 +17,11 @@ Added
 
   It is separate from the colour theme, so switching theme keeps it. Nothing changes until you pick something.
 
+- **More from Docker, when you want it.** Click **Containers** at the top for a window that shows which apps use the most CPU, memory and network, what started, stopped, crashed or was updated lately, and how much disk space Docker takes. Click an app there for its image, version, ports, folders and restarts, and its log if you turn that on.
+  - A line under the stats **points out problems**: an app that is unhealthy, crashed, ran out of memory or keeps restarting. When all is well there is nothing to see, and **Ignore** hides one until it happens again.
+  - Tiles can **also show** CPU and memory, network speed, ports and the version, each with its own tick under **Theme → Tiles**. All off to begin with.
+  - Every part can be turned off under **Settings → Docker details**. It only reads from Docker, never shows environment variables, and never appears over the internet. With a Docker socket proxy, activity needs `EVENTS=1` and disk space `SYSTEM=1`.
+
 Fixed
 - **New groups land on the page you're on.** A group added while looking at a second page went to the first page instead. The same happened when you typed a new group name while editing a tile. Adding a page now also takes you to it.
 - **An empty page keeps its tab.** A new page with nothing on it disappeared from the top of the page after pressing Done. It now stays, and says that it is empty. Over the internet, empty pages are still left out.

@@ -11,6 +11,7 @@ const TILE_DEFAULTS = {
   arrange: 'beside', align: 'center', width: 0, frame: 'card', iconSize: 42, iconBack: 'rounded',
   name: true, nameSize: 15, nameLines: 1, detail: true, status: 'end', statusText: 'none',
   border: 'theme', borderStyle: 'solid', borderColor: 'theme', borderHex: '#e8590c',
+  usage: false, net: false, ports: false, version: false,
   shade: 'none', shadeColor: 'accent', shadeHex: '#e8590c', shadeStrength: 14, shadow: 'theme',
 };
 
@@ -28,6 +29,10 @@ const TILE_PRESETS = [
   { id: 'raised', name: 'Raised', look: { arrange: 'above', iconSize: 64, iconBack: 'none', nameLines: 2, detail: false, status: 'corner', shade: 'fade', shadeColor: 'neutral', shadeStrength: 10, shadow: 'raised' } },
   { id: 'neon', name: 'Glow', look: { iconSize: 48, iconBack: 'none', status: 'below', statusText: 'state', detail: false, borderColor: 'accent', shadow: 'glow' } },
 ];
+
+// What a tile says besides its look. A ready-made look leaves these as they are.
+const TILE_EXTRAS = ['usage', 'net', 'ports', 'version'];
+const extrasOf = (l) => Object.fromEntries(TILE_EXTRAS.map((k) => [k, l[k]]));
 
 let tileDraft = null; // the look being tried out (unsaved), or null
 
@@ -48,7 +53,7 @@ function tileLookFor(layout) {
   if (layout === 'list' || layout === 'compact') l.arrange = 'beside';
   if (layout === 'compact') {
     l.iconSize = Math.min(44, Math.round(l.iconSize * 2 / 3)); l.nameSize = Math.round(l.nameSize * 9) / 10;
-    l.nameLines = 1; l.name = true; l.width = 0;
+    l.nameLines = 1; l.name = true; l.width = 0; for (const k of TILE_EXTRAS) l[k] = false;
     if (l.status === 'above' || l.status === 'below') { l.status = 'end'; l.statusText = 'none'; }
   }
   if (layout === 'list') { l.name = true; l.width = 0; }
@@ -69,9 +74,9 @@ function dressGrid(ul) {
     // No box, nothing to draw on it; an outline has a border but no inside.
     l.frame !== 'plain' && l.borderColor !== 'theme' && `bc-${l.borderColor}`, l.frame === 'card' && l.shade !== 'none' && `shade-${l.shade} sc-${l.shadeColor}`,
     l.frame === 'card' && l.shadow !== 'theme' && `shadow-${l.shadow}`, !l.name && 'no-name'].filter(Boolean).join(' ');
-  const auto = above ? Math.max(l.iconSize + 44, l.name ? Math.round(l.nameSize * 9) : 0, l.detail ? 150 : 0) : 230 + Math.max(0, l.iconSize - 42) + Math.max(0, l.nameSize - 15) * 8 + (l.status === 'end' && l.statusText !== 'none' ? 80 : 0);
+  const auto = above ? Math.max(l.iconSize + 44, l.name ? Math.round(l.nameSize * 9) : 0, l.detail || l.ports || l.version ? 150 : 0, l.net ? 172 : l.usage ? 130 : 0) : 230 + Math.max(0, l.iconSize - 42) + Math.max(0, l.nameSize - 15) * 8 + (l.status === 'end' && l.statusText !== 'none' ? 80 : 0);
   // On a phone, three stacked tiles or two side-by-side ones should fit across.
-  const phone = above ? Math.min(auto, Math.max(l.iconSize + 28, l.name ? Math.round(l.nameSize * 6.8) : 0)) : Math.max(160, l.iconSize + 118) + (l.status === 'end' && l.statusText !== 'none' ? 110 : 0);
+  const phone = above ? Math.min(auto, Math.max(l.iconSize + 28, l.name ? Math.round(l.nameSize * 6.8) : 0, l.net || l.version ? 150 : 0)) : Math.max(160, l.iconSize + 118) + (l.status === 'end' && l.statusText !== 'none' ? 110 : 0);
   const set = (k, v) => ul.style.setProperty(k, v);
   const px = BORDER_PX[l.border];
   if (px === undefined || l.frame === 'plain') ul.style.removeProperty('--tb-w');
@@ -128,8 +133,21 @@ let tlSyncs = [];
 // Sizes only move CSS variables, so dragging a slider is smooth; anything else rebuilds the tiles.
 function tilesPreview(sizesOnly) {
   if (sizesOnly) document.querySelectorAll('ul.grid[data-layout]').forEach(dressGrid);
-  else { render(); tilesSample(); }
+  else { render(); tilesSample(); tilesNeedUsage(); }
   tilesSync();
+}
+
+// Trying out CPU or network before saving: the server isn't measuring yet, so ask once.
+let usageAsked = false;
+async function tilesNeedUsage() {
+  const l = tileLook();
+  if (!(l.usage || l.net) || usageAsked || !state.data || state.data.apps.some((a) => a.usage)) return;
+  usageAsked = true;
+  try {
+    const by = new Map((await api('GET', 'api/docker/usage')).usage.map((u) => [u.id, u.mem === null ? null : u]));
+    for (const a of state.data.apps) a.usage = by.get(a.id) || null;
+    if (state.data.apps.some((a) => a.usage)) { render(); if (tileDraft) tilesSample(); }
+  } catch { /* the tiles just stay without */ } finally { usageAsked = false; }
 }
 
 function tilesSync() {
@@ -222,8 +240,8 @@ function tilesBuild() {
 
   const presets = TILE_PRESETS.map((p) => {
     const full = { ...TILE_DEFAULTS, ...p.look };
-    const b = h('button', { type: 'button', class: 'tp-card', onclick: () => { tileDraft = { ...full }; tilesPreview(); } }, presetSketch(p), p.name);
-    tlSyncs.push(() => b.setAttribute('aria-pressed', String(sameLook(look(), full))));
+    const b = h('button', { type: 'button', class: 'tp-card', onclick: () => { tileDraft = { ...full, ...extrasOf(look()) }; tilesPreview(); } }, presetSketch(p), p.name);
+    tlSyncs.push(() => b.setAttribute('aria-pressed', String(sameLook(look(), { ...full, ...extrasOf(look()) }))));
     return b;
   });
 
@@ -264,6 +282,10 @@ function tilesBuild() {
       tick('name', 'Title'), tick('detail', 'Description line'),
       slider('nameSize', 'Title size', 11, 24, 1, px, (l) => l.name),
       choice('nameLines', 'Long titles', [['1', 'Cut off with …'], ['2', 'Up to 2 lines'], ['3', 'Up to 3 lines']], (l) => l.name, (v) => ({ nameLines: Number(v) }), true)),
+
+    h('div', { class: 'tp-sec' }, 'Also show'),
+    h('div', { class: 'tp-fields' }, tick('usage', 'CPU and memory'), tick('net', 'Network speed'), tick('ports', 'Ports'), tick('version', 'Version')),
+    h('p', { class: 'hint' }, 'In small print under the title, on your home network only. Version is the image’s age when it doesn’t say.'),
 
     h('div', { class: 'tp-sec' }, 'Status'),
     h('div', { class: 'tp-fields' },

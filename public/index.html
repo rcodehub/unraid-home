@@ -49,6 +49,7 @@
   </header>
 
   <div id="stats" class="stats" aria-label="Server status" hidden></div>
+  <div id="attention" class="attention" role="status" hidden></div>
   <div id="banner" class="banner" role="alert" hidden></div>
   <nav id="tabs" class="tabs" role="tablist" aria-label="Pages" hidden></nav>
   <main id="groups" aria-live="polite"></main>
@@ -111,6 +112,14 @@
         <button type="button" id="pw-cancel" class="btn">Cancel</button>
         <button type="submit" class="btn primary">Change password</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="docker-dialog" aria-labelledby="docker-title">
+    <form method="dialog">
+      <div class="dk-head"><button type="button" id="docker-back" class="icon-btn" aria-label="Back to all containers" title="Back" hidden>←</button><h2 id="docker-title">Containers</h2></div>
+      <div id="docker-body"></div>
+      <div class="dialog-actions"><span class="spacer"></span><button type="submit" class="btn primary">Close</button></div>
     </form>
   </dialog>
 
@@ -241,5 +250,6 @@
   <script src="js/app.js"></script>
   <script src="js/bookmarks-ui.js"></script>
   <script src="js/ipinfo-ui.js"></script>
+  <script src="js/docker-ui.js"></script>
 </body>
 </html>

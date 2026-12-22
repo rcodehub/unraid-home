@@ -93,5 +93,36 @@ http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(current()));
   }
+  // Usage, inspect, logs, images, disk and events, enough for src/insights.js. MOCK_DENY_EXTRA=1 refuses them, as a
+  // socket proxy with only CONTAINERS=1 does for events and disk space.
+  const json = (o) => { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(o)); };
+  const one = /^\/containers\/([^/?]+)\/(stats|json|logs)/.exec(req.url);
+  if (one) {
+    const n = decodeURIComponent(one[1]), c = current().find((x) => x.Names[0] === '/' + n), now = Date.now();
+    if (!c) { res.writeHead(404); return res.end('{"message":"No such container"}'); }
+    if (one[2] === 'stats') { // steady load: 5% of the server, 2 MB/s in, 1 MB/s out, 200 MB of which 50 MB is cache
+      const el = now - 1.7e12;
+      return json({ read: new Date(now).toISOString(), cpu_stats: { cpu_usage: { total_usage: el * 5e4 }, system_cpu_usage: el * 1e6 }, memory_stats: { usage: 200e6, stats: { inactive_file: 50e6 } }, ...(c.HostConfig.NetworkMode === 'host' ? {} : { networks: { eth0: { rx_bytes: el * 2000, tx_bytes: el * 1000 } } }) });
+    }
+    if (one[2] === 'logs') {
+      const line = Buffer.from(`hello from ${n}\n`), head = Buffer.alloc(8);
+      head[0] = 1; head.writeUInt32BE(line.length, 4);
+      res.writeHead(200); return res.end(Buffer.concat([head, line]));
+    }
+    const up = c.State === 'running';
+    return json({ Created: '2026-10-01T00:00:00Z', Image: 'sha256:1', RestartCount: n === 'sonarr' ? 5 : 0, Config: { Image: c.Image, Env: ['API_KEY=do-not-show'] },
+      State: { Running: up, ExitCode: up ? 0 : n === 'radarr' ? 1 : 0, OOMKilled: false, StartedAt: new Date(now - 3600e3).toISOString(), FinishedAt: '2026-10-02T00:00:00Z' },
+      HostConfig: { RestartPolicy: { Name: 'unless-stopped' }, Memory: 0 }, Mounts: [{ Type: 'bind', Source: `/mnt/user/appdata/${n}`, Destination: '/config', RW: true }],
+      NetworkSettings: { Ports: { '80/tcp': [{ HostPort: '8080' }, { HostPort: '8080' }] }, Networks: { bridge: { IPAddress: '172.17.0.2' } } } });
+  }
+  if (req.url === '/images/json') return json([{ Id: 'sha256:1', Created: 1790000000 }]);
+  if (/^\/(system\/df|events)/.test(req.url) && process.env.MOCK_DENY_EXTRA) { res.writeHead(403); return res.end('forbidden'); }
+  if (req.url === '/system/df') return json({ LayersSize: 10e9, Images: [{ Containers: 0, Size: 3e9, SharedSize: 1e9 }], Containers: [], Volumes: [], BuildCache: [] });
+  if (req.url.startsWith('/events')) { // stays open, like the real one
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    const say = (name, Action, exitCode, ago) => res.write(`${JSON.stringify({ Type: 'container', Action, Actor: { Attributes: { name, exitCode } }, timeNano: (Date.now() - ago) * 1e6 })}\n`);
+    say('sonarr', 'die', '0', 5000); say('sonarr', 'start', undefined, 4000);
+    return;
+  }
   res.writeHead(404); res.end('{"message":"not found"}');
 }).listen(SOCK, () => console.log(`Mock Docker API on ${SOCK}`));

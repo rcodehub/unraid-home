@@ -57,6 +57,19 @@ Groups set to **List** or **Compact** keep the icon beside the text, and Compact
 
 To go back to the original look, pick **Classic**.
 
+**Also show** adds small print under the title, each with its own tick: **CPU and memory**, **network speed**, **ports**, and **version** (or the image's age when it doesn't say). On your home network only, and not in Compact groups. Apps that use the server's own network (host) have no network figures of their own.
+
+## What Docker is doing
+
+Click **Containers** at the top for a window with:
+
+- **Needs attention** — apps that are unhealthy, stopped with an error, ran out of memory, or restarted three or more times by themselves and last started within a day. The same shows as one line at the top of the page. An app you stopped yourself isn't a problem. **Ignore** hides one in this browser until it happens again.
+- **Using the most** — CPU (as a share of the whole server), memory and network for each app, refreshed while the window is open.
+- **Recent activity** — what started, stopped, crashed or was updated. Kept in `/config/docker-activity.json`.
+- **Disk space** — press **Work it out**; it can take a minute.
+
+Click an app's name for its image, version, ports, folders and restarts. Each part can be turned off under **Settings → Docker details**, where you can also turn on **logs**. Nothing here can change a container, and none of it is available over the internet.
+
 ## Themes and dark mode
 
 - **☀ / ☾ button** (top bar) flips between light and dark instantly. The choice is remembered per browser, so your phone and your desktop can differ. In the **Theme** panel, **Auto** follows the device setting, and *Use this as the default for new visitors* sets what browsers you haven't chosen for yet will see.

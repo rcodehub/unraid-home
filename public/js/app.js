@@ -253,6 +253,7 @@ function render() {
         : tabsOn && items.length ? `Nothing on this page yet.${d.readOnly ? '' : ' Press Edit to add a group here, or to move one here with its page menu.'}` : 'No apps found yet.'));
   }
   renderStats(d);
+  tilesNeedUsage(); // first look after opening the page
   if (state.edit && !q) { main.append(newGroupForm()); main.append(pagesBox(d)); main.append(remoteBox(d)); main.append(npmPointer(d)); main.append(cfBox(d)); main.append(monitorBox(d)); main.append(visitorsBox(d)); main.append(securityBox(d)); main.append(backupBox(d)); }
 
   // Remembered containers that are no longer on the server
@@ -1287,7 +1288,8 @@ function tile(i, layout) {
   if (!look.name) name.classList.add('sr-only'); // still read out, and still in the hover summary
   text.append(name);
   if (look.detail) text.append(sub);
-  if (!look.name && !look.detail) text.classList.add('sr-only');
+  text.append(...tileFacts(i, look));
+  if (!look.name && text.children.length === 1) text.classList.add('sr-only');
 
   const status = i.kind === 'app' ? tileStatus(i, look) : null;
   if (status && look.status === 'icon') icon.append(status);
@@ -1520,7 +1522,7 @@ $('#editor-reset').addEventListener('click', resetEditor);
 
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !state.edit && !busy()) load(true); });
 // Don't refresh under the user while they're typing in an edit field or dragging a tile.
-const busy = () => !!npmState.renaming || $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open ||
+const busy = () => !!npmState.renaming || $('#editor').open || $('#tfa-dialog').open || state.dragging || npmState.busy || cfState.busy || ctlBusy || !$('#copy-menu').hidden || themeBusy() || $('#pw-dialog').open || $('#docker-dialog').open ||
   (document.activeElement && document.activeElement.matches('#title-input, #page-layout, #groups input, #groups select'));
 // No automatic refreshing while editing; the page only changes when you do something.
 setInterval(() => { if (!document.hidden && !state.edit && !busy()) load(true); }, POLL_MS);
@@ -1752,15 +1754,25 @@ function statChip(label, value, pct, title) {
 
 function renderStats(d) {
   const box = $('#stats');
+  renderAttention(d);
   const s = d.stats;
-  if (!s || state.query.trim()) { box.hidden = true; box.replaceChildren(); return; }
+  const win = dockerHasWindow(d); // the Containers pill opens the Docker window
+  if ((!s && !win) || state.query.trim()) { box.hidden = true; box.replaceChildren(); return; }
   const chips = [];
-  if (s.cpu != null) chips.push(statChip('CPU', `${s.cpu}%`, s.cpu, `${s.cores} cores · load ${s.load.join(' / ')}`));
-  chips.push(statChip('RAM', `${s.mem.usedPct}%`, s.mem.usedPct, `${fmtBytes(s.mem.usedBytes)} of ${fmtBytes(s.mem.totalBytes)}`));
-  if (s.tempC != null) chips.push(statChip('Temp', `${s.tempC}°C`, null, 'Hottest CPU sensor'));
-  for (const dk of s.disks || []) chips.push(statChip(dk.label, `${dk.usedPct}%`, dk.usedPct, `${fmtBytes(dk.usedBytes)} used of ${fmtBytes(dk.totalBytes)}`));
-  if (s.containers) chips.push(statChip('Containers', `${s.containers.running}/${s.containers.total}`, null, 'Running / total'));
-  chips.push(statChip('Up', fmtUp(s.uptimeSec), null, 'Server uptime'));
+  if (s && s.cpu != null) chips.push(statChip('CPU', `${s.cpu}%`, s.cpu, `${s.cores} cores · load ${s.load.join(' / ')}`));
+  if (s) chips.push(statChip('RAM', `${s.mem.usedPct}%`, s.mem.usedPct, `${fmtBytes(s.mem.usedBytes)} of ${fmtBytes(s.mem.totalBytes)}`));
+  if (s && s.tempC != null) chips.push(statChip('Temp', `${s.tempC}°C`, null, 'Hottest CPU sensor'));
+  for (const dk of (s && s.disks) || []) chips.push(statChip(dk.label, `${dk.usedPct}%`, dk.usedPct, `${fmtBytes(dk.usedBytes)} used of ${fmtBytes(dk.totalBytes)}`));
+  if (win) {
+    const n = (s && s.containers) || { running: d.apps.filter((a) => a.state === 'running').length, total: d.apps.length };
+    const b = el('button', 'stat stat-btn'); b.type = 'button';
+    b.append(el('b', null, 'Containers'), ` ${n.running}/${n.total}`);
+    b.title = 'Running / total. Click for what they use and what happened lately';
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.addEventListener('click', () => dockerOpen());
+    chips.push(b);
+  } else if (s && s.containers) chips.push(statChip('Containers', `${s.containers.running}/${s.containers.total}`, null, 'Running / total'));
+  if (s) chips.push(statChip('Up', fmtUp(s.uptimeSec), null, 'Server uptime'));
   box.replaceChildren(...chips);
   box.hidden = false;
 }

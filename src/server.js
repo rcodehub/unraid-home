@@ -88,16 +88,21 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 
 /* ------------------------------------------------------------------ Docker */
 
+function dockerOptions(apiPath, method = 'GET') {
+  const opts = { path: apiPath, method, headers: { Host: 'docker' } };
+  if (CFG.dockerHost.startsWith('unix://')) {
+    opts.socketPath = CFG.dockerHost.slice('unix://'.length);
+  } else {
+    const u = new URL(CFG.dockerHost.replace(/^tcp:/, 'http:'));
+    opts.hostname = u.hostname;
+    opts.port = u.port || 2375;
+  }
+  return opts;
+}
+
 function dockerRequest(apiPath, method = 'GET', timeoutMs = 5000) {
   return new Promise((resolve, reject) => {
-    const opts = { path: apiPath, method, headers: { Host: 'docker' } };
-    if (CFG.dockerHost.startsWith('unix://')) {
-      opts.socketPath = CFG.dockerHost.slice('unix://'.length);
-    } else {
-      const u = new URL(CFG.dockerHost.replace(/^tcp:/, 'http:'));
-      opts.hostname = u.hostname;
-      opts.port = u.port || 2375;
-    }
+    const opts = dockerOptions(apiPath, method);
     const req = http.request(opts, (res) => {
       let data = '';
       res.setEncoding('utf8');
@@ -173,6 +178,12 @@ function netOf(c) {
   };
 }
 
+// The ports to show: the ones published on the server, or with an address of its own the ones it listens on.
+function shownPorts(c) {
+  const n = netOf(c);
+  return (n.publicPorts.length ? n.publicPorts : n.privatePorts).sort((a, b) => a - b).slice(0, 6);
+}
+
 function toApp(c) {
   const L = c.Labels || {};
   const id = ((c.Names && c.Names[0]) || c.Id.slice(0, 12)).replace(/^\//, '');
@@ -201,10 +212,15 @@ function toApp(c) {
     status: c.Status,
     health: /\(unhealthy\)/i.test(c.Status || '') ? 'unhealthy' : /\(health: starting\)/i.test(c.Status || '') ? 'starting' : '',
     update: updates.has(c.Image),
+    ports: shownPorts(c),
+    version: String(L['org.opencontainers.image.version'] || '').trim().slice(0, 40),
+    imageId: c.ImageID || '',
     hidden: truthy(L['homepage.hide']),
     self: !!SELF_ID && c.Id.startsWith(SELF_ID),
   };
 }
+
+const insights = require('./insights')({ request: dockerRequest, options: dockerOptions, configDir: CFG.configDir, activityOn: () => CFG.dockerActivity });
 
 let cache = { at: 0, apps: null, error: null };
 
@@ -304,6 +320,11 @@ const TILE_LOOK = {
   detail: [true],
   status: ['end', ['end', 'corner', 'icon', 'name', 'above', 'below', 'edge', 'none']],
   statusText: ['none', ['none', 'state', 'uptime']],
+  // extra lines from Docker, home network only
+  usage: [false],
+  net: [false],
+  ports: [false],
+  version: [false],
   // 'theme' = whatever the colour theme says
   border: ['theme', ['theme', 'none', 'thin', 'medium', 'thick']],
   borderStyle: ['solid', ['solid', 'dashed', 'dotted', 'double']],
@@ -747,7 +768,11 @@ async function buildPayload(ctx) {
   const internetOk = (x) => !!x.remoteUrl && (!x.remoteAuto || !proxied || proxied(x));
   let shownApps = list, shownLinks = links, shownGroups = groups, shownMissing = missing;
   if (!remote) {
-    shownApps = list.map((a) => ({ ...a, remoteStatus: uptime.get(a.id), internet: internetOk(a) }));
+    // Measured in the background; the page gets the latest figures there are.
+    if (settings.tiles.usage || settings.tiles.net) insights.refreshUsage(list);
+    if (settings.tiles.version) insights.refreshImages();
+    if (CFG.dockerAttention) insights.refreshProblems(list);
+    shownApps = list.map(({ imageId, ...a }) => ({ ...a, usage: insights.usageOf(a.id), imageCreated: insights.imageCreated(imageId), remoteStatus: uptime.get(a.id), internet: internetOk(a) }));
     shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id), internet: !!l.remoteUrl }));
   }
   let remoteLinks = null;
@@ -814,6 +839,10 @@ async function buildPayload(ctx) {
     stats: remote || !CFG.showStats ? null : { ...stats.sample(), containers: { running: apps.filter((a) => a.state === 'running').length, total: apps.length } },
     monitor: remote ? null : { uptime: CFG.uptimeChecks, minutes: CFG.uptimeMinutes, updatesFile: updates.available(), items: uptime.all().map((x) => ({ ...x, name: (list.find((a) => a.id === x.id) || links.find((l) => l.id === x.id) || {}).name || x.id })) },
     notify: remote ? null : { channels: notify.channels(), catalog: notify.catalog.map((c) => ({ id: c.id, label: c.label })), chosen: notify.chosen() },
+    docker: remote ? null : {
+      attention: CFG.dockerAttention ? insights.problems(list.filter((a) => !a.hidden)) : null,
+      top: CFG.dockerTop, activity: CFG.dockerActivity, disk: CFG.dockerDisk, details: CFG.dockerDetails,
+    },
     dockerControls: !remote && CFG.dockerControls && !!ctx && ctx.canEdit,
     // Remote gets only the on/off flag, so opening an app from the remote view is still counted; the
     // dashboard itself (and its settings) stay on the LAN.
@@ -1416,6 +1445,49 @@ async function handleApi(req, res, rawPath, ctx) {
     const body = JSON.stringify(serializeSettings(), null, 2);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="server-home-settings.json"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
     return res.end(body);
+  }
+
+  /*
+   * More from Docker, home network only:  GET /api/docker/usage · overview · disk · app/<name> · logs/<name>
+   * Each part has its own option. The log can hold anything an app prints, so it also needs edit rights.
+   */
+  if (rawPath.startsWith('/api/docker/') && m === 'GET') {
+    if (ctx.remote) throw new HttpError(403, 'Only shown on your home network');
+    const { apps } = await getApps();
+    const list = (apps || []).map(applySettings);
+    const need = (on) => { if (!on) throw new HttpError(403, 'This is turned off under Settings → Docker details'); };
+    const usage = () => list.filter((a) => a.state === 'running').map((a) => ({ id: a.id, ...(insights.usageOf(a.id) || { cpu: null, mem: null, rx: null, tx: null }) }));
+    if (rawPath === '/api/docker/usage') {
+      // Also used to try it out in the Tiles tab before it is saved.
+      await insights.refreshUsage(list);
+      return send(res, 200, { usage: usage() });
+    }
+    if (rawPath === '/api/docker/overview') {
+      if (CFG.dockerTop) await insights.refreshUsage(list);
+      if (CFG.dockerAttention) await insights.refreshProblems(list);
+      return send(res, 200, {
+        usage: CFG.dockerTop ? usage() : null, memTotal: os.totalmem(),
+        attention: CFG.dockerAttention ? insights.problems(list.filter((a) => !a.hidden)) : null,
+        activity: CFG.dockerActivity ? insights.activity() : null, disk: CFG.dockerDisk ? insights.disk() : null,
+      });
+    }
+    if (rawPath === '/api/docker/disk') {
+      need(CFG.dockerDisk);
+      try { return send(res, 200, await insights.diskNow()); } catch (e) { throw new HttpError(502, e.status === 403 ? 'Docker refused it. A socket proxy needs SYSTEM=1.' : e.message); }
+    }
+    const dm = rawPath.match(/^\/api\/docker\/(app|logs)\/([^/]+)$/);
+    if (dm) {
+      need(dm[1] === 'app' ? CFG.dockerDetails : CFG.dockerLogs);
+      if (dm[1] === 'logs' && !ctx.canEdit) throw new HttpError(403, 'Sign in to see logs');
+      let name;
+      try { name = decodeURIComponent(dm[2]); } catch { throw new HttpError(400, 'Bad container name'); }
+      const target = list.find((a) => a.id === name); // only names Docker just listed go into the request
+      if (!target) throw new HttpError(404, `No container named "${name}"`);
+      try {
+        if (dm[1] === 'logs') return send(res, 200, { log: await insights.logTail(name, 100) });
+        return send(res, 200, { ...(await insights.details(name)), id: name, state: target.state, version: target.version, logs: CFG.dockerLogs && ctx.canEdit });
+      } catch (e) { throw new HttpError(502, `Docker: ${e.message}`); }
+    }
   }
 
   if (m === 'GET') throw new HttpError(404, 'Not found');

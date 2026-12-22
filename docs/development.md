@@ -6,7 +6,7 @@ Needs Node 18+. `npm test` runs the test suite. In one terminal `npm run mock` (
 
 | Folder | What's in it |
 |---|---|
-| `src/` | The server: `server.js` (entry point) and its modules — settings (`options.js`, `envfile.js`), sign-in (`security.js`, `totp.js`, `qr.js`), alerts (`notify.js`, `smtp.js`), history (`analytics.js`, `events.js`), Cloudflare and NPM (`cloudflare.js`, `npm.js`), checks and stats (`uptime.js`, `updates.js`, `stats.js`, `summaries.js`) |
+| `src/` | The server: `server.js` (entry point) and its modules — settings (`options.js`, `envfile.js`), sign-in (`security.js`, `totp.js`, `qr.js`), alerts (`notify.js`, `smtp.js`), history (`analytics.js`, `events.js`), Cloudflare and NPM (`cloudflare.js`, `npm.js`), checks and stats (`uptime.js`, `updates.js`, `stats.js`, `summaries.js`, and `insights.js` for what Docker knows about usage, problems and activity) |
 | `public/` | What the browser loads: `index.html`, `login.html`, the icon and manifest, and `sw.js` (the service worker has to sit at the top so it covers the whole site) |
 | `public/js/` | The page's scripts, one per panel (`app.js` is the main one) |
 | `public/css/` | `style.css` |
