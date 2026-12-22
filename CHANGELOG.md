@@ -2,6 +2,14 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.21.0 — 2026-12-22
+
+Added
+- **Tailnet links.** If you use Tailscale, a **Home network / Tailnet** switch at the top changes every tile to its tailnet address and lists only the apps that have one. Apps that use Unraid's **Use Tailscale** option or **TSDProxy** are found by themselves, with whatever host name you gave them; you enter your tailnet's name once (**Settings → Reaching apps from the internet → Tailnet name**).
+  - Opened over your tailnet, the page starts on Tailnet links. Your choice is remembered separately for home, tailnet and internet.
+  - Each tile has a **Tailnet URL** for anything set up another way, or to correct a name. Enter `-` to leave an app out.
+  - Over the internet, tailnet addresses are only shown after signing in with the password, like home-network ones. Without Tailscale nothing changes, and **Offer tailnet links** turns it off.
+
 ## 1.20.0 — 2026-12-21
 
 Covers 1.17.3, 1.18.0, 1.19.0 and 1.20.0.

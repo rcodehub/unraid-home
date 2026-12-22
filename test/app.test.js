@@ -1578,3 +1578,53 @@ test('docker details: each part has its switch, no environment, nothing over the
   const out = await c('GET', '/api/home', undefined, away);
   if (out.status === 200) { assert.equal(out.json.docker, null); for (const a of out.json.apps) for (const k of ['usage', 'ports', 'version', 'imageCreated']) assert.equal(k in a, false, k); }
 });
+
+test('tailnet: addresses from Unraid and TSDProxy labels, and the tailnet name as people paste it', () => {
+  const t = require('../src/tailnet');
+  const url = (L, name = 'My_App', tail = 'tail1.ts.net') => t.urlOf(t.fromLabels(L, name), tail);
+  const un = (webui) => ({ 'net.unraid.docker.tailscale.hostname': 'Agent-DVR', 'net.unraid.docker.tailscale.webui': webui });
+  assert.equal(url(un('https://[hostname][magicdns]/web?x=1')), 'https://agent-dvr.tail1.ts.net/web?x=1');
+  assert.equal(url(un('http://[noserve]:[PORT:8090]/ui')), 'http://agent-dvr.tail1.ts.net:8090/ui');
+  assert.equal(url({ 'net.unraid.docker.tailscale.hostname': 'x' }), 'https://x.tail1.ts.net/');
+  assert.equal(url(un('javascript:alert(1)')), '');
+  assert.equal(url({ 'tsdproxy.enable': 'true' }), 'https://my-app.tail1.ts.net/');
+  assert.equal(url({ 'tsdproxy.enable': 'true', 'tsdproxy.name': 'movies', 'tsdproxy.port.1': '80/http:80/http', 'tsdproxy.port.2': '443/https:8123/http' }), 'https://movies.tail1.ts.net/');
+  assert.equal(url({ 'tsdproxy.enable': 'true', 'tsdproxy.name': 'm', 'tsdproxy.port.1': '81/http:80/http' }), 'http://m.tail1.ts.net:81/');
+  assert.equal(url({ 'tsdproxy.enable': 'false', 'tsdproxy.name': 'm' }), '');
+  assert.equal(url({}), '');
+  assert.equal(url({ 'tsdproxy.enable': 'true' }, 'a', ''), ''); // no name, no guess
+  assert.equal(url({ 'homepage.tailnet-url': 'http://100.70.1.2:80/' }, 'a', ''), 'http://100.70.1.2:80/');
+  for (const [a, b] of [['tail1.ts.net', 'tail1.ts.net'], [' https://Plex.tail1.ts.net/web ', 'tail1.ts.net'], ['.tail1.ts.net.', 'tail1.ts.net'], ['net.example.com', 'net.example.com'], ['tail1', ''], ['ts.net', ''], ['a b.c', ''], ['', '']]) assert.equal(t.cleanTailnet(a), b, a);
+  assert.deepEqual(['100.64.0.1', '100.127.9.9', '100.128.0.1', '192.168.1.2', 'fd7a:115c:a1e0::5', '', undefined].map(t.fromTailnet), [true, true, false, false, true, false, false]);
+});
+
+test('tailnet: links appear once the name is known, can be set per tile, and stay behind the password over the internet', async () => {
+  const c = client(base('open'));
+  const home = async () => (await c('GET', '/api/home')).json;
+  const app = async (id) => (await home()).apps.find((a) => a.id === id);
+  const opt = (o) => c('PUT', '/api/options', { options: o });
+  let h = await home();
+  assert.equal(h.tailnet.needsName, 2);
+  assert.equal((await app('sonarr')).tailnetUrl, '');
+  await opt({ TAILNET_NAME: 'https://tower.tail1.ts.net' });
+  h = await home();
+  assert.deepEqual([h.tailnet.needsName, h.tailnet.here], [0, false]);
+  assert.equal((await app('sonarr')).tailnetUrl, 'https://tv.tail1.ts.net/');
+  assert.equal((await app('radarr')).tailnetUrl, 'https://radarr.tail1.ts.net/');
+  assert.equal('tail' in (await app('radarr')), false);
+
+  assert.equal((await c('PUT', '/api/apps/radarr', { tailnetUrl: 'ftp://x' })).status, 400);
+  await c('PUT', '/api/apps/radarr', { tailnetUrl: 'http://100.70.1.2:7878/' });
+  assert.equal((await app('radarr')).tailnetUrl, 'http://100.70.1.2:7878/');
+  await c('PUT', '/api/apps/radarr', { tailnetUrl: '-' });
+  assert.equal((await app('radarr')).tailnetUrl, '');
+  await c('PUT', '/api/apps/radarr', {});
+
+  const out = await c('GET', '/api/home', undefined, { 'X-Forwarded-For': '100.70.1.9' });
+  assert.equal(out.text.includes('tail1.ts.net'), false); // through a proxy and not signed in
+  await opt({ TAILNET_LINKS: false });
+  h = await home();
+  assert.equal(h.tailnet, null);
+  assert.equal(h.apps.some((a) => a.tailnetUrl), false);
+  await opt({ TAILNET_LINKS: null, TAILNET_NAME: null });
+});

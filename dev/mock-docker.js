@@ -19,7 +19,7 @@ const containers = [
     Id: 'b2'.repeat(32), Names: ['/sonarr'], Image: 'lscr.io/linuxserver/sonarr:latest', State: 'running', Status: 'Up 3 days',
     HostConfig: { NetworkMode: 'bridge' },
     Ports: [{ IP: '0.0.0.0', PrivatePort: 8989, PublicPort: 18989, Type: 'tcp' }, { IP: '::', PrivatePort: 8989, PublicPort: 18989, Type: 'tcp' }],
-    Labels: { 'net.unraid.docker.managed': 'dockerman', 'net.unraid.docker.webui': 'http://[IP]:[PORT:8989]/', 'net.unraid.docker.icon': ICON('sonarr') },
+    Labels: { 'net.unraid.docker.managed': 'dockerman', 'net.unraid.docker.webui': 'http://[IP]:[PORT:8989]/', 'net.unraid.docker.tailscale.hostname': 'TV', 'net.unraid.docker.tailscale.webui': 'https://[hostname][magicdns]/', 'net.unraid.docker.icon': ICON('sonarr') },
     NetworkSettings: { Networks: { bridge: { IPAddress: '172.17.0.3' } } },
   },
   { // br0 / macvlan: own LAN IP, no published ports
@@ -37,7 +37,7 @@ const containers = [
   { // Stopped
     Id: 'e5'.repeat(32), Names: ['/radarr'], Image: 'lscr.io/linuxserver/radarr:latest', State: 'exited', Status: 'Exited (0) 2 days ago',
     HostConfig: { NetworkMode: 'bridge' }, Ports: [],
-    Labels: { 'net.unraid.docker.webui': 'http://[IP]:[PORT:7878]/', 'net.unraid.docker.icon': ICON('radarr') },
+    Labels: { 'net.unraid.docker.webui': 'http://[IP]:[PORT:7878]/', 'tsdproxy.enable': 'true', 'net.unraid.docker.icon': ICON('radarr') },
     NetworkSettings: { Networks: { bridge: { IPAddress: '' } } },
   },
   { // Background service, no ports, unknown icon -> letter avatar

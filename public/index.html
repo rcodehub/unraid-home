@@ -34,6 +34,7 @@
       <div id="link-mode" class="tp-seg link-mode" role="group" aria-label="Which links the tiles open" hidden>
         <button type="button" data-lm="internet" aria-pressed="false" title="Open apps by their internet addresses">Internet</button>
         <button type="button" data-lm="home" aria-pressed="false" title="Open apps by their home-network addresses (only works while you are at home)">Home network</button>
+        <button type="button" data-lm="tailnet" aria-pressed="false" title="Open apps by their Tailscale addresses (works on any device on your tailnet)">Tailnet</button>
       </div>
       <button id="mode-toggle" type="button" class="btn icon-only" aria-pressed="false" title="Toggle dark mode">☾</button>
       <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false" title="Colours, icon size, and how tiles are laid out">Theme</button>
@@ -223,6 +224,8 @@
       <label>URL <input name="url" maxlength="2000" placeholder="http://[HOST]:8080/"></label>
       <label>Remote URL <input name="remoteUrl" maxlength="2000" placeholder="https://app.example.com/"></label>
       <p class="hint">The address used when you open the homepage over the internet (e.g. your Cloudflare tunnel hostname). Leave blank to use the automatic one (shown greyed out, if a Remote domain is set), or type <code>-</code> to keep this tile off the remote view.</p>
+      <label>Tailnet URL <input name="tailnetUrl" maxlength="2000" placeholder="https://app.tail1234.ts.net/"></label>
+      <p class="hint">Its Tailscale address. Filled in by itself for Unraid's Use Tailscale option and TSDProxy; type <code>-</code> to leave this tile out.</p>
       <label>Icon URL <input name="icon" maxlength="2000"></label>
       <div class="row icon-upload-row">
         <button type="button" id="icon-upload" class="btn">Upload an icon…</button>

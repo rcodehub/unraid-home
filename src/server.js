@@ -204,6 +204,7 @@ function toApp(c) {
     url,
     urlSource,
     remoteUrl: L['homepage.remote-url'] || '',
+    tail: tailnet.fromLabels(L, id),
     icon,
     group: L['homepage.group'] || 'Apps',
     description: L['homepage.description'] || '',
@@ -220,6 +221,7 @@ function toApp(c) {
   };
 }
 
+const tailnet = require('./tailnet');
 const insights = require('./insights')({ request: dockerRequest, options: dockerOptions, configDir: CFG.configDir, activityOn: () => CFG.dockerActivity });
 
 let cache = { at: 0, apps: null, error: null };
@@ -293,7 +295,7 @@ async function getApps() {
  */
 
 const VALID_ID = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
-const EDITABLE = ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary'];
+const EDITABLE = ['name', 'url', 'remoteUrl', 'tailnetUrl', 'icon', 'group', 'description', 'summary'];
 const DETECTED_KEYS = ['name', 'image', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary'];
 
 const DEFAULT_GROUP = 'Apps';
@@ -627,9 +629,14 @@ function applySettings(app) {
   // Remote URL: the container's own label, else (if a domain is set) https://<container-name>.<domain> for anything with a web UI.
   let fromDomain = false;
   if (!auto.remoteUrl && (auto.url || e.custom.url)) { auto.remoteUrl = autoRemoteUrl(app.id, e.proxyName); fromDomain = !!auto.remoteUrl; }
-  const out = { ...app, auto, custom: { ...e.custom }, firstSeen: e.firstSeen || null };
+  const { tail, ...rest } = app;
+  if (CFG.tailnetLinks) auto.tailnetUrl = tailnet.urlOf(tail, tailnet.cleanTailnet(CFG.tailnetName));
+  // On the tailnet, but its address can't be made up until the tailnet's name is known.
+  const tailnetNeedsName = CFG.tailnetLinks && !!tail && !auto.tailnetUrl && !e.custom.tailnetUrl;
+  const out = { ...rest, auto, custom: { ...e.custom }, firstSeen: e.firstSeen || null, tailnetNeedsName };
   for (const k of EDITABLE) out[k] = e.custom[k] || auto[k];
   out.url = out.url || null;
+  if (!CFG.tailnetLinks || e.custom.tailnetUrl === '-') out.tailnetUrl = ''; // "-" = not on the tailnet view
   if (e.custom.remoteUrl === '-') out.remoteUrl = ''; // "-" = keep this tile off the remote view
   // The address was made up from the main domain, not typed in or set by a label: the internet view only
   // trusts it when Nginx Proxy Manager really has a host for it (REMOTE_ONLY_PROXIED).
@@ -773,7 +780,7 @@ async function buildPayload(ctx) {
     if (settings.tiles.version) insights.refreshImages();
     if (CFG.dockerAttention) insights.refreshProblems(list);
     shownApps = list.map(({ imageId, ...a }) => ({ ...a, usage: insights.usageOf(a.id), imageCreated: insights.imageCreated(imageId), remoteStatus: uptime.get(a.id), internet: internetOk(a) }));
-    shownLinks = links.map((l) => (l.builtin ? l : { ...l, remoteStatus: uptime.get(l.id), internet: !!l.remoteUrl }));
+    shownLinks = links.map((l) => (l.builtin ? l : { ...l, tailnetUrl: CFG.tailnetLinks && l.tailnetUrl !== '-' ? l.tailnetUrl || '' : '', remoteStatus: uptime.get(l.id), internet: !!l.remoteUrl }));
   }
   let remoteLinks = null;
   let lanAddress = () => ''; // over the internet, signed in: an app's home-network address
@@ -795,12 +802,15 @@ async function buildPayload(ctx) {
       return /^https?:\/\//i.test(v) ? v : '';
     };
     lanAddress = lanOf;
+    // Tailnet addresses follow the same rule. A page opened through Tailscale Serve or TSDProxy arrives here
+    // too, as those are proxies, so this is also how a phone on the tailnet gets them.
+    const tailOn = signedIn && CFG.tailnetLinks;
     const slim = (x, internet) => ({
       id: x.id, name: x.name, url: internet ? x.remoteUrl : '', pinned: !!x.pinned, icon: x.icon, group: x.group,
       description: x.description || '', summary: x.summary || '', state: x.state, status: '',
-      internet, ...(lanOn ? { lanUrl: lanOf(x.url) } : {}),
+      internet, ...(lanOn ? { lanUrl: lanOf(x.url) } : {}), ...(tailOn && x.tailnetUrl && x.tailnetUrl !== '-' ? { tailnetUrl: x.tailnetUrl } : {}),
     });
-    const keep = (x) => x.internet || !!x.lanUrl;
+    const keep = (x) => x.internet || !!x.lanUrl || !!x.tailnetUrl;
     shownApps = list.filter((a) => !a.hidden).map((a) => slim(a, internetOk(a))).filter(keep);
     shownLinks = links.filter((l) => !l.builtin || lanOn).map((l) => slim(l, !!l.remoteUrl && !l.builtin)).filter(keep);
     if (lanOn && !myPublic.at) refreshPublicIp(); // first signed-in visit: look it up now, not in 30 minutes
@@ -855,6 +865,9 @@ async function buildPayload(ctx) {
     },
     readOnly: ctx ? !ctx.canEdit : CFG.readOnly, locked: !!(ctx && ctx.locked && !ctx.canEdit), remote, auth: ctx ? sec.status(ctx) : { enabled: false },
     remoteLinks,
+    // here = this visitor comes from a tailnet address: only decides which links the page starts on.
+    tailnet: CFG.tailnetLinks && [...shownApps, ...shownLinks].some((x) => x.tailnetUrl || x.tailnetNeedsName)
+      ? { here: tailnet.fromTailnet(ctx && ctx.ip), needsName: remote ? 0 : shownApps.filter((a) => a.tailnetNeedsName && !a.hidden).length } : null,
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
@@ -1163,6 +1176,8 @@ function cleanEntry(b, { requireName = false, requireUrl = false } = {}) {
   if (url) out.url = url; else if (requireUrl) throw new HttpError(400, 'URL is required');
   const remoteUrl = str(b.remoteUrl, 2000) === '-' ? '-' : cleanUrl(b.remoteUrl, 'Remote URL');
   if (remoteUrl) out.remoteUrl = remoteUrl;
+  const tailnetUrl = str(b.tailnetUrl, 2000) === '-' ? '-' : cleanUrl(b.tailnetUrl, 'Tailnet URL');
+  if (tailnetUrl) out.tailnetUrl = tailnetUrl;
   const iconStr = str(b.icon, 2000);
   const icon = ICON_UPLOAD.test(iconStr) ? iconStr : cleanUrl(b.icon, 'Icon');
   if (icon) out.icon = icon;

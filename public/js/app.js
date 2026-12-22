@@ -5,7 +5,6 @@ const state = { data: null, edit: false, visitors: false, settings: false, proxi
 try { state.page = localStorage.getItem('uh-page') || ''; } catch { /* storage unavailable */ }
 // Internet view, signed in: which links the tiles open. Remembered per browser once chosen; until then the
 // server's guess (are you at home?) decides.
-try { state.linkMode = localStorage.getItem('uh-linkmode') || ''; } catch { state.linkMode = ''; }
 const POLL_MS = 15000;
 const VIEWS = ['proxies', 'settings', 'visitors'];
 const VIEW_LABEL = { proxies: 'Proxies', settings: 'Settings', visitors: 'Visitors' };
@@ -91,11 +90,31 @@ function showBanner(msg) {
 
 /* -------------------------------------------------------------- Rendering */
 
-// Internet view: 'home' when the Home network links are in use, otherwise 'internet'.
+/*
+ * Which addresses the tiles open: 'internet', 'home' or 'tailnet'. A choice made at the top is remembered per
+ * situation (at home, on the tailnet, over the internet), so choosing Home network at home doesn't stop the page
+ * from starting on Tailnet when you are away.
+ */
+const onServer = () => location.hostname; // the name this page was opened by
+const viaTailnetName = () => /\.ts\.net$/i.test(onServer()) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(onServer());
+const onTailnet = (d) => !!d.tailnet && (d.tailnet.here || viaTailnetName());
+const linkPlace = (d) => (onTailnet(d) ? 'uh-linkmode-tailnet' : d.remote ? 'uh-linkmode' : 'uh-linkmode-home');
+function linkChoice(d) { try { return localStorage.getItem(linkPlace(d)) || ''; } catch { return (state.linkChoices || {})[linkPlace(d)] || ''; } }
+const hasTailnet = (d) => !!d.tailnet && [...d.apps, ...d.links].some((i) => i.tailnetUrl && !i.hidden);
+
+function linkModes(d) {
+  const m = d.remote ? ['internet'] : ['home'];
+  if (d.remote && d.remoteLinks && d.remoteLinks.lan) m.push('home');
+  if (hasTailnet(d)) m.push('tailnet');
+  return m;
+}
+
 function linkMode(d) {
-  if (!d.remote || !d.remoteLinks || !d.remoteLinks.lan) return 'internet';
-  if (state.linkMode === 'home' || state.linkMode === 'internet') return state.linkMode;
-  return d.remoteLinks.home ? 'home' : 'internet';
+  if (state.edit) return d.remote ? 'internet' : 'home'; // editing needs every tile
+  const can = linkModes(d), chosen = linkChoice(d);
+  if (can.includes(chosen)) return chosen;
+  if (can.includes('tailnet') && onTailnet(d)) return 'tailnet';
+  return d.remote && !(d.remoteLinks && d.remoteLinks.lan && d.remoteLinks.home) ? 'internet' : 'home';
 }
 
 function allItems() {
@@ -104,10 +123,34 @@ function allItems() {
     ...d.apps.map((a) => ({ ...a, kind: 'app' })),
     ...d.links.map((l) => ({ ...l, kind: 'link', state: 'link' })),
   ];
+  if (linkMode(d) === 'tailnet') {
+    // Opened on the server's own tailnet address, Unraid's page is on that address too.
+    const at = (i) => i.tailnetUrl || (i.builtin && !d.remote && viaTailnetName() ? i.url.replace(/\[HOST\]/gi, onServer()) : '');
+    return items.map((i) => ({ ...i, url: at(i), tailnet: true, remoteStatus: null })).filter((i) => i.url);
+  }
   if (!d.remote) return items;
   // Over the internet the server sends each tile's internet address, and (signed in) its home address.
   if (linkMode(d) === 'home') return items.filter((i) => i.lanUrl).map((i) => ({ ...i, url: i.lanUrl }));
   return items.filter((i) => i.internet !== false && i.url);
+}
+
+// About tailnet links: what the list is, or what is still missing to have one.
+function tailnetHints(d, main) {
+  if (linkMode(d) === 'tailnet') {
+    main.append(el('p', 'hint link-hint', 'These are tailnet links: they work on any device connected to your tailnet. Apps without a tailnet address are left out.'));
+    return;
+  }
+  if (!d.tailnet || !d.tailnet.needsName || d.readOnly || !(state.edit || onTailnet(d))) return;
+  const n = d.tailnet.needsName;
+  const p = el('p', 'hint link-hint', `${n} app${n === 1 ? ' is' : 's are'} on your tailnet. To link to ${n === 1 ? 'it' : 'them'}, `);
+  // Opened by a tailnet name, the page can read it off; saving it is still your click.
+  const seen = /\.([a-z0-9-]+\.ts\.net)$/i.exec(onServer());
+  if (seen) {
+    const b = el('button', 'btn small', `use ${seen[1]}`); b.type = 'button';
+    b.addEventListener('click', () => act(() => api('PUT', 'api/options', { options: { TAILNET_NAME: seen[1] } })));
+    p.append(b);
+  } else p.append('enter its name under Settings → Reaching apps from the internet → Tailnet name.');
+  main.append(p);
 }
 
 function render() {
@@ -139,9 +182,11 @@ function render() {
   $('#settings-toggle').hidden = d.remote || d.readOnly;
   $('#proxies-toggle').hidden = d.remote || d.readOnly || !(d.npm && d.npm.configured);
   for (const v of VIEWS) $(`#${v}-toggle`).setAttribute('aria-pressed', String(!!state[v]));
-  // Internet view, signed in: Internet / Home network links.
+  // Internet (when away), Home network and Tailnet links, as far as there are any.
   const lm = $('#link-mode');
-  lm.hidden = !(d.remote && d.remoteLinks && d.remoteLinks.lan);
+  const modes = linkModes(d);
+  lm.hidden = modes.length < 2 || state.edit || !!view;
+  for (const b of lm.querySelectorAll('button')) b.hidden = !modes.includes(b.dataset.lm);
   for (const b of lm.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.lm === linkMode(d)));
   $('#add-link').hidden = d.readOnly || !state.edit;
   $('#logout').hidden = !(d.auth && d.auth.enabled);
@@ -226,9 +271,10 @@ function render() {
     return;
   }
 
-  if (d.remote && d.remoteLinks && d.remoteLinks.lan) {
+  tailnetHints(d, main);
+  if (d.remote && linkMode(d) !== 'tailnet' && d.remoteLinks && d.remoteLinks.lan) {
     const home = linkMode(d) === 'home';
-    const guessed = home && !state.linkMode && d.remoteLinks.home;
+    const guessed = home && !linkChoice(d) && d.remoteLinks.home;
     main.append(el('p', 'hint link-hint', home
       ? `${guessed ? 'You seem to be on your home network, so these are your home-network links. ' : ''}Home-network links only work while you are at home; switch to Internet links at the top when you are not.`
       : 'These are internet links. At home, Home network at the top opens apps by their home-network addresses instead, including ones that are not shared to the internet.'));
@@ -290,7 +336,7 @@ function render() {
   const when = d.scannedAt ? new Date(d.scannedAt).toLocaleTimeString() : '—';
   const nShown = d.remote ? allItems().length : 0;
   const foot = $('#footer');
-  foot.replaceChildren(d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
+  foot.replaceChildren(d.remote ? `${nShown} ${linkMode(d) === 'home' ? 'home-network' : linkMode(d) === 'tailnet' ? 'tailnet' : 'shared'} link${nShown === 1 ? '' : 's'} · remote view`
     : `${running} of ${d.apps.length} containers running · last scan ${when}`);
   // Home network: which version this is, and the bookmarks extension.
   if (!d.remote && d.version) {
@@ -1274,7 +1320,7 @@ function tile(i, layout) {
 
   // Over the internet each tile shows the address it opens, so it is plain whether it is an internet or a
   // home-network link (and that the Links switch at the top changed something).
-  const subText = state.data.remote ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
+  const subText = state.data.remote || i.tailnet ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
   const sub = el('span', 'sub', subText);
   if (i.remoteStatus) {
     const r = i.remoteStatus;
@@ -1356,14 +1402,14 @@ function openEditor(i) {
     ? `Container ${i.id} · ${i.image}${i.urlSource ? ` · URL from ${i.urlSource}` : ''}`
     : 'Custom link';
 
-  for (const k of ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary']) {
+  for (const k of ['name', 'url', 'remoteUrl', 'tailnetUrl', 'icon', 'group', 'description', 'summary']) {
     const input = f.elements[k];
     if (i.kind === 'app') {
       input.value = (i.custom && i.custom[k]) || '';
       input.placeholder = (i.auto && i.auto[k]) || '';
     } else {
       input.value = i[k] || '';
-      input.placeholder = k === 'url' ? 'http://[HOST]:8080/' : k === 'remoteUrl' ? 'https://app.example.com/' : '';
+      input.placeholder = k === 'url' ? 'http://[HOST]:8080/' : k === 'remoteUrl' ? 'https://app.example.com/' : k === 'tailnetUrl' ? 'https://app.tail1234.ts.net/' : '';
     }
   }
   f.elements.name.required = i.kind === 'link';
@@ -1386,7 +1432,7 @@ async function saveEditor(e) {
   const i = state.editing;
   const f = $('#editor-form');
   const body = {};
-  for (const k of ['name', 'url', 'remoteUrl', 'icon', 'group', 'description', 'summary']) body[k] = f.elements[k].value.trim();
+  for (const k of ['name', 'url', 'remoteUrl', 'tailnetUrl', 'icon', 'group', 'description', 'summary']) body[k] = f.elements[k].value.trim();
   body.hidden = f.elements.hidden.checked;
   body.pinned = f.elements.pinned.checked;
   try {
@@ -1477,12 +1523,12 @@ $('#proxies-toggle').addEventListener('click', () => toggleProxies());
 for (const b of document.querySelectorAll('#link-mode button')) {
   b.addEventListener('click', () => {
     const was = linkMode(state.data);
-    state.linkMode = b.dataset.lm;
-    try { localStorage.setItem('uh-linkmode', state.linkMode); } catch { /* storage unavailable */ }
+    const now = b.dataset.lm, place = linkPlace(state.data);
+    try { localStorage.setItem(place, now); } catch { state.linkChoices = { ...state.linkChoices, [place]: now }; }
     render();
-    if (was !== state.linkMode) {
+    if (was !== now) {
       const n = allItems().length;
-      toast(state.linkMode === 'home'
+      toast(now === 'tailnet' ? `Tiles now open tailnet addresses (${n} app${n === 1 ? '' : 's'}).` : now === 'home' && !state.data.remote ? 'Tiles now open home-network addresses.' : now === 'home'
         ? `Tiles now open home-network addresses (${n} app${n === 1 ? '' : 's'}). These only work while you are at home.`
         : `Tiles now open internet addresses (${n} app${n === 1 ? '' : 's'}).`);
     }

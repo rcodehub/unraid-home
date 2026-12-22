@@ -21,6 +21,9 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
+### 2026-12-22 — 1.21.0
+- Tailnet links: a switch at the top opens apps by their Tailscale addresses. Unraid's Use Tailscale option and TSDProxy are detected; enter your tailnet's name once in Settings.
+
 ### 2026-12-21 — 1.20.0
 - Moving apps between pages: + Add apps on each group, or drag a tile onto a page's tab.
 - New Containers window (click Containers at the top): busiest apps, recent activity, Docker disk space and details for each app. Problems are pointed out, and tiles can show CPU, memory, network, ports and version. Each part can be turned off.

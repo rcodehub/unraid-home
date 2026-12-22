@@ -28,6 +28,8 @@ Almost every option is set on the **Settings page** (above), which is where to c
 |---|---|---|
 | **General** | | |
 | `TITLE` | `Server Home` | Page heading (also editable in Edit mode) |
+| `TAILNET_NAME` | *(blank)* | Your tailnet's name (`tail1234.ts.net`), for links to apps on Tailscale. See [Tailnet links](internet-access.md#tailscale-tailnet-links) |
+| `TAILNET_LINKS` | `true` | Offer the Tailnet choice when an app has a tailnet address |
 | `HOST_IP` | *(blank)* | Address used in app links. Blank = the address you opened the page with (works for IP, hostname or Tailscale name) |
 | `SHOW_STOPPED` | `true` | Show stopped containers (dimmed) |
 | `ONLY_WITH_WEBUI` | `false` | Hide containers with no web UI instead of guessing a port |

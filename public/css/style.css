@@ -1046,3 +1046,5 @@ dialog textarea:focus { outline: 2px solid var(--accent); }
 .mv-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mv-item em { font-size: 12px; color: var(--muted); }
 #move-save:disabled { opacity: .5; cursor: default; }
+.link-mode button[hidden] { display: none; }
+.link-mode button[hidden]:first-child + button { border-left: 1px solid var(--border); border-top-left-radius: 8px; border-bottom-left-radius: 8px; }

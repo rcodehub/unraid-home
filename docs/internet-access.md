@@ -101,3 +101,19 @@ Remember each hostname still needs the tunnel route (a wildcard `*.example.com` 
 ## Country and host filtering
 
 `GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
+
+## Tailscale: tailnet links
+
+If your apps are on your tailnet, the page can open them by their tailnet addresses. **Home network / Tailnet** at the top switches every tile, and Tailnet lists only the apps that have such an address. Groups, pages and the look stay the same. Opened over your tailnet, the page starts on Tailnet.
+
+1. Go to **Settings → Reaching apps from the internet** and enter your **Tailnet name**, like `tail1234.ts.net`. It is on the **DNS** page of the Tailscale admin console. (Opened by its own `.ts.net` address, the page offers to fill it in.)
+2. That's all for apps found by themselves:
+   - **Unraid's Use Tailscale option**: the host name, path and port from the container's template.
+   - **TSDProxy**: containers with `tsdproxy.enable=true`, under `tsdproxy.name` or else the container's name, and the web port from `tsdproxy.port.*`.
+3. For anything else, or when the name is different, open the tile in Edit mode and fill in **Tailnet URL**. A `100.x` address works too. Enter `-` to leave the app out. The label `homepage.tailnet-url` does the same from a template.
+
+Good to know:
+
+- The page only reads container labels; it doesn't talk to Tailscale. If Tailscale renamed a machine because the name was taken (`plex-1`), or TSDProxy gets its names from its own list file instead of labels, enter the address on the tile.
+- `https://` addresses need **MagicDNS** and **HTTPS Certificates** turned on in the Tailscale admin console.
+- Tailscale Serve and TSDProxy are proxies, so opening **this page** through them counts as coming from the internet: sign in first, and Edit is only available on your home network. Tailnet addresses are never shown to anyone who isn't signed in with the password.
