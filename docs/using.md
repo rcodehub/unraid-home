@@ -42,6 +42,19 @@ Also in Edit mode:
 - **Group order** — in stacked and side-by-side, drag a group's ⠿ handle onto another group to reorder (or use ↑ / ↓, which also work on a phone).
 - **Moving tiles** — drag a tile onto another group, or (e.g. on a phone) open the tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
 
+## How tiles look
+
+**Theme → Tiles** changes the tiles themselves. It works with every colour theme, applies to everyone who opens the page, and previews as you go; **Save** keeps it, **Discard** puts it back. Start from a ready-made look, then adjust:
+
+- **Arrangement** — the icon **beside** or **above** the text (above: lined up left or centred), the smallest **tile width**, and whether a tile is a **card**, an **outline** or has **no box** until you point at it.
+- **Icon** — 24 to 128 px, on a rounded square, circle, square or nothing. Small icon files look soft when enlarged; give the tile a bigger one in Edit mode.
+- **Text** — show or hide the title and the description line, the title size, and whether long titles are cut off or wrap over 2 or 3 lines. A hidden title still shows when you point at the tile.
+- **Status** — where it goes: on the right, in the top corner, on the icon, before the title, on a **new line** above the title or at the bottom, as a coloured edge, or not at all. On the right or on its own line it can also say the state (*Running*, *Stopped*, *Unhealthy*) or how long it has been running. Over the internet it only ever says the state.
+
+Groups set to **List** or **Compact** keep the icon beside the text, and Compact shows everything about a third smaller. With the description line off, an app whose internet address isn't answering gets a coloured dot in front of its title instead.
+
+To go back to the original look, pick **Classic**.
+
 ## Themes and dark mode
 
 - **☀ / ☾ button** (top bar) flips between light and dark instantly. The choice is remembered per browser, so your phone and your desktop can differ. In the **Theme** panel, **Auto** follows the device setting, and *Use this as the default for new visitors* sets what browsers you haven't chosen for yet will see.
@@ -75,7 +88,7 @@ Every container is recorded in `/config/settings.json` (Unraid: `/mnt/user/appda
 }
 ```
 
-Theme settings are stored too (see above). Layout choices are stored alongside, e.g. `"layouts": { "Media": "list", "Bookmarks": "row" }` and `"pageLayout": "columns"` (or `"free"` with `"positions": { "Media": { "x": 5, "y": 40, "w": 30 } }` — left edge and width in % of the page, top in px); groups not listed use the grid.
+Theme settings are stored too (see above). How tiles look is stored as `"tiles"`, e.g. `"tiles": { "arrange": "above", "iconSize": 72 }`, with only what differs from Classic. Layout choices are stored alongside, e.g. `"layouts": { "Media": "list", "Bookmarks": "row" }` and `"pageLayout": "columns"` (or `"free"` with `"positions": { "Media": { "x": 5, "y": 40, "w": 30 } }` — left edge and width in % of the page, top in px); groups not listed use the grid.
 
 - `hidden` and `custom` are yours; `detected` is refreshed on every scan and is just for reference.
 - Entries survive container restarts, Unraid updates, reboots and re-creating this homepage container, as long as `/config` is mapped.

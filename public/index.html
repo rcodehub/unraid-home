@@ -36,7 +36,7 @@
         <button type="button" data-lm="home" aria-pressed="false" title="Open apps by their home-network addresses (only works while you are at home)">Home network</button>
       </div>
       <button id="mode-toggle" type="button" class="btn icon-only" aria-pressed="false" title="Toggle dark mode">☾</button>
-      <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false">Theme</button>
+      <button id="theme-btn" type="button" class="btn" aria-controls="theme-panel" aria-expanded="false" title="Colours, icon size, and how tiles are laid out">Theme</button>
       <button id="add-link" type="button" class="btn" hidden>+ Add link</button>
       <button id="change-pw" type="button" class="btn" hidden>Password</button>
       <button id="logout" type="button" class="btn" hidden>Log out</button>
@@ -55,6 +55,10 @@
   <footer id="footer" class="footer"></footer>
   <aside id="theme-panel" class="theme-panel" aria-label="Theme" hidden>
     <div class="tp-head"><h2>Theme</h2><button id="tp-close" type="button" class="icon-btn" aria-label="Close theme panel">✕</button></div>
+    <div id="tp-tabs" class="tp-seg tp-tabs" role="group" aria-label="What to change">
+      <button type="button" data-t="theme" aria-pressed="true">Colours</button>
+      <button type="button" data-t="tiles" aria-pressed="false">Tiles</button>
+    </div>
     <div id="tp-browse" class="tp-body">
       <div class="tp-sec">Light / dark (this browser)</div>
       <div id="tp-mode" class="tp-seg">
@@ -79,6 +83,14 @@
         <button id="tp-discard" type="button" class="btn">Discard</button>
         <span class="spacer"></span>
         <button id="tp-delete" type="button" class="btn danger" hidden>Delete</button>
+      </div>
+    </div>
+    <div id="tl-pane" class="tl-pane" hidden>
+      <div id="tl-preview" class="tl-preview" aria-hidden="true"></div>
+      <div id="tl-body" class="tp-body"></div>
+      <div class="tp-foot">
+        <button id="tl-save" type="button" class="btn primary">Save</button>
+        <button id="tl-discard" type="button" class="btn">Discard</button>
       </div>
     </div>
   </aside>
@@ -219,6 +231,7 @@
   </dialog>
 
   <script src="js/theme-ui.js"></script>
+  <script src="js/tiles-ui.js"></script>
   <script src="js/security-ui.js"></script>
   <script src="js/monitor-ui.js"></script>
   <script src="js/visitors-ui.js"></script>

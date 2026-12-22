@@ -367,10 +367,11 @@ function groupSection(g, list, idx, order) {
     section.append(el('h2', null, g));
   }
 
-  const grid = el('ul', `grid layout-${layoutOf(g)}`);
+  const layout = layoutOf(g);
+  const grid = tileGrid(layout);
   for (const i of list) {
     const li = el('li');
-    li.append(tile(i));
+    li.append(tile(i, layout));
     if (state.edit && i.kind === 'app') li.append(visibilityButton(i));
     if (state.edit && !i.builtin && i.id) li.append(pinButton(i));
     if (state.edit) makeDraggable(li, i);
@@ -1000,10 +1001,10 @@ function renderTabs(pages, on, order, byGroup, pageOf) {
 function pinnedSection(list) {
   const section = el('section', 'group pinned');
   section.append(el('h2', null, '★ Pinned'));
-  const grid = el('ul', 'grid layout-grid');
+  const grid = tileGrid('grid');
   for (const i of list) {
     const li = el('li');
-    li.append(tile(i));
+    li.append(tile(i, 'grid'));
     const href = safeHref(resolveHost(i.url || ''));
     if (href) { li.classList.add('has-copy'); li.append(copyButton(i, href)); }
     attachTip(li, i);
@@ -1226,7 +1227,8 @@ function noteOpen(id) {
   } catch { /* never block opening the app */ }
 }
 
-function tile(i) {
+function tile(i, layout) {
+  const look = tileLookFor(layout);
   const href = safeHref(resolveHost(i.url || ''));
   const a = el('a', 'tile');
   a.dataset.state = i.state || '';
@@ -1245,9 +1247,12 @@ function tile(i) {
     a.title = 'No web UI detected — use Edit to add a URL';
   }
 
-  a.append(iconEl(i));
   const text = el('div', 'text');
-  text.append(el('span', 'name', i.name));
+  const name = el('span', 'name', i.name);
+  let icon = iconEl(i);
+  if (look.status === 'icon' || !look.name) { const box = el('div', 'icon-box'); box.append(icon); icon = box; }
+  if (i.health) a.dataset.health = i.health;
+
   // Over the internet each tile shows the address it opens, so it is plain whether it is an internet or a
   // home-network link (and that the Links switch at the top changed something).
   const subText = state.data.remote ? (hostOf(href) || i.description) : i.description || (i.kind === 'app' ? shortImage(i.image) : hostOf(href));
@@ -1257,23 +1262,26 @@ function tile(i) {
     const rd = el('span', 'rdot');
     rd.dataset.s = r.s;
     rd.title = `Remote address: ${r.s === 'up' ? 'answering' : r.s === 'warn' ? 'answers 404 (is there a proxy host for it?)' : 'not answering'}${r.code ? ` (HTTP ${r.code}${r.ms ? `, ${r.ms} ms` : ''})` : r.error ? ` (${r.error})` : ''}`;
-    sub.prepend(rd);
+    // Without the detail line, only a problem is worth a dot in front of the title.
+    if (look.detail) sub.prepend(rd); else if (r.s !== 'up') name.prepend(rd);
   }
-  text.append(sub);
   if (i.update) {
     const u = el('span', 'upd', '↑');
     u.title = 'A newer image is available';
-    text.querySelector('.name').append(u);
+    if (look.name) name.append(u); else icon.append(u);
   }
-  if (i.health) a.dataset.health = i.health;
-  a.append(text);
+  if (!look.name) name.classList.add('sr-only'); // still read out, and still in the hover summary
+  text.append(name);
+  if (look.detail) text.append(sub);
+  if (!look.name && !look.detail) text.classList.add('sr-only');
 
-  if (i.kind === 'app') {
-    const dot = el('span', 'dot');
-    dot.title = i.status || i.state;
-    dot.setAttribute('aria-label', i.state);
-    a.append(dot);
-  }
+  const status = i.kind === 'app' ? tileStatus(i, look) : null;
+  if (status && look.status === 'icon') icon.append(status);
+  if (status && look.status === 'name') name.prepend(status);
+  if (status && look.status === 'above') text.prepend(status);
+  a.append(icon, text);
+  if (status && look.status === 'below') (look.arrange === 'above' ? a : text).append(status);
+  if (status && ['end', 'corner', 'edge'].includes(look.status)) a.append(status);
   return a;
 }
 
@@ -1683,7 +1691,7 @@ function showTip(li, i) {
   if (i.kind === 'app' && i.image) meta.push(i.image);
   if (i.kind === 'app' && i.status) meta.push(i.status);
   if (i.categories && i.categories.length) meta.push(i.categories.join(' · '));
-  if (!summary && !meta.length) return;
+  if (!summary && !meta.length && tileLook().name) return;
   tipEl.replaceChildren(el('strong', 'tip-name', i.name));
   if (summary) tipEl.append(el('p', 'tip-text', summary));
   for (const m of meta) tipEl.append(el('div', 'tip-meta', m));

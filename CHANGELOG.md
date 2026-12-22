@@ -2,7 +2,18 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.17.3 — 2026-12-21
+## 1.18.0 — 2026-12-21
+
+Covers 1.17.3 and 1.18.0.
+
+Added
+- **Choose how your tiles look.** **Theme** has a new **Tiles** tab. Start from one of eight ready-made looks (Classic, Large icons, Stacked, Launcher, Showcase, Icons only, Status strip, Outline), then adjust it while the page changes in front of you:
+  - **Icons** from 24 to 128 px, with a rounded, round or square backing or none, beside the text or above it.
+  - **Status** on the right, in the corner, on the icon, before the title, on its own line above the title or at the bottom, or as a coloured edge. It can be a dot, or say *Running*, *Stopped* or *Unhealthy*, or how long the app has been up.
+  - **Text**: title size, long titles over two or three lines instead of cut off, and the title or description line can be turned off.
+  - **Tiles**: a card, an outline or no box, and how wide they are.
+
+  It is separate from the colour theme, so switching theme keeps it. Nothing changes until you pick something.
 
 Changed
 - **A leaner, more up-to-date image.** The container now runs on Node.js 26 (the current long-term-support line, up from 22), installs Alpine's latest security updates when it's built, and no longer includes npm and npx. The homepage never used them (it has no add-on packages), but they made up much of what vulnerability scanners such as Docker Scout reported for the image. Nothing changes in how the homepage works.

@@ -1419,3 +1419,52 @@ test('the image: current Node, Alpine updates, no package managers; CI tests on 
   // The scanner is pinned to a commit: trivy-action's tags were once rewritten to malware.
   assert.match(ci, /uses: aquasecurity\/trivy-action@[0-9a-f]{40}\b/);
 });
+
+test('tile look: saved, checked, stored as differences only, the same for the internet view but not changeable there', async () => {
+  const vm = require('node:vm');
+  const box = { state: { data: {} }, document: { getElementById: () => null, querySelectorAll: () => [] } };
+  vm.runInNewContext(`${fs.readFileSync(path.join(root, 'public', 'js', 'tiles-ui.js'), 'utf8')}
+    this.x = { TILE_DEFAULTS, TILE_PRESETS, tileLookFor, statusWords };`, box);
+  const x = box.x;
+  const plain = (o) => JSON.parse(JSON.stringify(o));
+  const c = client(base('open'));
+  const tiles = async () => (await c('GET', '/api/home')).json.tiles;
+  const file = path.join(tmp, 'open', 'settings.json');
+
+  assert.deepEqual(await tiles(), {});
+  // The page's defaults are the server's: saving them stores nothing. Every ready-made look survives as it is.
+  assert.deepEqual((await c('PUT', '/api/tiles', plain(x.TILE_DEFAULTS))).json.tiles, {});
+  assert.equal('tiles' in JSON.parse(fs.readFileSync(file, 'utf8')), false);
+  for (const p of x.TILE_PRESETS) assert.deepEqual((await c('PUT', '/api/tiles', plain({ ...x.TILE_DEFAULTS, ...p.look }))).json.tiles, plain(p.look), p.id);
+
+  // Out-of-range sizes are pulled in, unknown keys dropped, wrong values refused without changing anything.
+  assert.deepEqual((await c('PUT', '/api/tiles', { iconSize: 9999, width: 10, nameSize: 1, junk: '<b>' })).json.tiles, { iconSize: 128, width: 80, nameSize: 11 });
+  for (const bad of [{ arrange: 'sideways' }, { name: 'yes' }, { iconSize: '64' }, { status: '"><script>' }, { iconBack: 'constructor' }, []]) {
+    assert.equal((await c('PUT', '/api/tiles', bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await tiles()).iconSize, 128);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).tiles, { iconSize: 128, width: 80, nameSize: 11 });
+
+  // Over the internet it can't be changed.
+  assert.notEqual((await c('PUT', '/api/tiles', { iconSize: 24 }, { 'X-Forwarded-For': '203.0.113.9' })).status, 200);
+  assert.equal((await tiles()).iconSize, 128);
+  await c('PUT', '/api/tiles', {});
+  assert.deepEqual(await tiles(), {});
+
+  // List and Compact groups keep the icon beside the text; a stacked tile has no right-hand side.
+  box.state.data.tiles = { arrange: 'above', iconSize: 72, name: false };
+  assert.equal(x.tileLookFor('grid').arrange, 'above');
+  assert.equal(x.tileLookFor('grid').status, 'corner');
+  assert.equal(x.tileLookFor('list').arrange, 'beside');
+  assert.deepEqual([x.tileLookFor('compact').arrange, x.tileLookFor('compact').iconSize, x.tileLookFor('compact').name], ['beside', 44, true]);
+  box.state.data.tiles = {};
+  assert.equal(x.tileLookFor('compact').iconSize, 28);
+
+  // The words: trouble is always named, and without Docker's text (the internet view) only the state is said.
+  const w = (state, status, health) => x.statusWords({ state, status, health }, 'uptime');
+  assert.equal(w('running', 'Up 3 days (healthy)', 'healthy'), 'Up 3 days');
+  assert.equal(w('running', 'Up About an hour'), 'Up about an hour');
+  assert.equal(w('exited', 'Exited (137) 2 days ago'), 'Stopped 2 days ago');
+  assert.equal(w('running', 'Up 1 hour (unhealthy)', 'unhealthy'), 'Unhealthy');
+  assert.equal(w('running', ''), 'Running');
+});

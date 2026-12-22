@@ -261,6 +261,7 @@ async function getApps() {
  *   "groups": ["Media", "Downloads", ...] <- group order; empty groups you created live here too
  *   "unraidGroup": "Server"               <- group of the built-in Unraid tile
  *   "layouts": { "Media": "list" }        <- per-group tile layout: grid (default) | list | row | compact
+ *   "tiles": { "arrange": "above", "iconSize": 72 }  <- how tiles look (TILE_LOOK), only what differs from the defaults
  *   "pageLayout": "columns"               <- groups "stacked" (default), side by side in "columns", or placed anywhere ("free")
  *   "positions": { "Media": { "x": 5, "y": 40, "w": 30 } }  <- "free" layout: left edge and width in % of the page, top in px
  *   "remoteDomain": "example.com"         <- main domain: containers get https://<container-name>.example.com as their Remote URL
@@ -284,6 +285,43 @@ const LINK_GROUP = 'Links';
 const UNRAID_GROUP = 'Server';
 
 const GROUP_LAYOUTS = ['grid', 'list', 'row', 'compact'];
+
+/*
+ * How tiles look, on top of whichever colour theme is active. Per setting: the default, then either the
+ * allowed values or [min, max]. Only what differs from the defaults is stored. public/js/tiles-ui.js has the
+ * same defaults (a test compares them).
+ */
+const TILE_LOOK = {
+  arrange: ['beside', ['beside', 'above']], // icon beside the text, or above it
+  align: ['center', ['center', 'left']], // with the icon above
+  width: [0, 80, 360], // smallest tile width in px; 0 = automatic
+  frame: ['card', ['card', 'outline', 'plain']],
+  iconSize: [42, 24, 128],
+  iconBack: ['rounded', ['rounded', 'circle', 'square', 'none']],
+  name: [true],
+  nameSize: [15, 11, 24],
+  nameLines: [1, 1, 3],
+  detail: [true],
+  status: ['end', ['end', 'corner', 'icon', 'name', 'above', 'below', 'edge', 'none']],
+  statusText: ['none', ['none', 'state', 'uptime']],
+};
+function cleanTiles(v, strict) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, [def, a, b]] of Object.entries(TILE_LOOK)) {
+    let x = v[k];
+    if (x === undefined) continue;
+    if (typeof def === 'number') {
+      x = typeof x === 'number' && Number.isFinite(x) ? Math.round(x) : NaN;
+      if (Number.isFinite(x) && !(k === 'width' && x <= 0)) x = Math.min(b, Math.max(a, x));
+      else if (k === 'width' && x <= 0) x = 0;
+    }
+    const ok = typeof def === 'boolean' ? typeof x === 'boolean' : typeof def === 'number' ? !Number.isNaN(x) : a.includes(x);
+    if (!ok) { if (strict) throw new HttpError(400, `Bad value for "${k}"`); continue; }
+    if (x !== def) out[k] = x;
+  }
+  return out;
+}
 const PAGE_LAYOUTS = ['stacked', 'columns', 'free'];
 
 const MODES = ['auto', 'light', 'dark'];
@@ -292,7 +330,7 @@ const MAX_THEMES = 50;
 
 let settings = {
   apps: Object.create(null), links: [], title: '', groups: [], unraidGroup: '', layouts: {}, pageLayout: 'stacked', positions: {}, remoteDomain: '',
-  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '', bookmarkOrder: [],
+  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '', bookmarkOrder: [], tiles: {},
 };
 
 // The bookmark order: ids of apps and links (and BM_HOME, the homepage itself), unique, in order.
@@ -451,6 +489,7 @@ function normalizeSettings(s) {
     groupPages: cleanGroupPages(s.groupPages, pages),
     npmAutoSince: typeof s.npmAutoSince === 'string' && Number.isFinite(Date.parse(s.npmAutoSince)) ? new Date(s.npmAutoSince).toISOString() : '',
     bookmarkOrder: cleanBookmarkOrder(s.bookmarkOrder),
+    tiles: cleanTiles(s.tiles),
   };
 }
 
@@ -493,6 +532,7 @@ function serializeSettings() {
   if (settings.themes.length) out.themes = settings.themes;
   if (settings.npmAutoSince) out.npmAutoSince = settings.npmAutoSince;
   if (settings.bookmarkOrder.length) out.bookmarkOrder = settings.bookmarkOrder;
+  if (Object.keys(settings.tiles).length) out.tiles = settings.tiles;
   out.apps = apps;
   out.links = settings.links;
   return out;
@@ -780,7 +820,7 @@ async function buildPayload(ctx) {
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
     // Over the internet only the ids of what that view shows, so a hidden app's name isn't given away.
     bookmarkOrder: remote ? settings.bookmarkOrder.filter((id) => id === BM_HOME || shownApps.some((a) => a.id === id) || shownLinks.some((l) => l.id === id)) : settings.bookmarkOrder,
-    themes: settings.themes, theme: settings.theme, mode: settings.mode,
+    themes: settings.themes, theme: settings.theme, mode: settings.mode, tiles: settings.tiles,
   };
 }
 
@@ -1677,6 +1717,15 @@ async function handleApi(req, res, rawPath, ctx) {
     if (!('active' in b) && !('mode' in b)) throw new HttpError(400, 'Nothing to change');
     await saveSettings();
     return send(res, 200, { ok: true });
+  }
+
+  // PUT /api/tiles  { "arrange": "above", "iconSize": 72, ... }  — how tiles look; anything left out is the default
+  if (rawPath === '/api/tiles' && m === 'PUT') {
+    const b = await readJson(req);
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, 'Expected an object');
+    settings.tiles = cleanTiles(b, true);
+    await saveSettings();
+    return send(res, 200, { ok: true, tiles: settings.tiles });
   }
 
   // POST /api/themes  { name, light, dark, common }  — create a custom theme

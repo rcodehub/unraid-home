@@ -7,7 +7,7 @@ let draft = null;       // theme being edited (unsaved), or null
 let draftDirty = false;
 
 const tpPanel = () => document.getElementById('theme-panel');
-const themeBusy = () => !!draft;
+const themeBusy = () => !!draft || tilesDirty();
 
 function h(tag, props, ...kids) {
   const e = document.createElement(tag);
@@ -145,6 +145,7 @@ function startEdit(base, isImport) {
   draftDirty = !!isImport;
   buildEditor();
   document.getElementById('tp-browse').hidden = true;
+  document.getElementById('tp-tabs').hidden = true; // one thing at a time while a theme is being edited
   document.getElementById('tp-edit').hidden = false;
   document.getElementById('tp-delete').hidden = !draft.id;
   Theme.apply(draft);
@@ -216,6 +217,7 @@ function buildEditor() {
 function endEdit() {
   draft = null; draftDirty = false;
   document.getElementById('tp-browse').hidden = false;
+  document.getElementById('tp-tabs').hidden = false;
   document.getElementById('tp-edit').hidden = true;
   Theme.apply(activeTheme());
   lastApplied = JSON.stringify(activeTheme());
@@ -233,6 +235,7 @@ async function saveDraft() {
     await api('PUT', 'api/theme', { active: id });
     draft = null; draftDirty = false;
     document.getElementById('tp-browse').hidden = false;
+    document.getElementById('tp-tabs').hidden = false;
     document.getElementById('tp-edit').hidden = true;
     await load();
     toast('Theme saved');
@@ -273,10 +276,12 @@ function openPanel() {
   tpPanel().hidden = false;
   document.getElementById('theme-btn').setAttribute('aria-expanded', 'true');
   renderBrowse(); syncModeButton();
+  tilesTab(false);
 }
 
 function closePanel() {
   if (draft) { if (draftDirty && !confirm('Discard your unsaved changes?')) return; endEdit(); }
+  if (!tilesClose()) return;
   tpPanel().hidden = true;
   document.getElementById('theme-btn').setAttribute('aria-expanded', 'false');
 }
@@ -301,5 +306,6 @@ function initThemeUI() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !tpPanel().hidden && !document.getElementById('editor').open) closePanel();
   });
+  initTilesUI();
   syncModeButton();
 }
