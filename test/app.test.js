@@ -1651,3 +1651,20 @@ test('open apps by: what there is to choose from, and where the page starts', ()
   assert.deepEqual(run('home.example.com', { ...away, remoteLinks: null, apps: [] }), { modes: ['internet'], mode: 'internet', urls: [] });
   assert.deepEqual(run('home.example.com', { ...away, apps: [{ url: '', internet: false, lanUrl: 'http://192.168.1.5:2/' }] }), { modes: ['home'], mode: 'home', urls: ['http://192.168.1.5:2/'] });
 });
+
+test('Proxies page: ticks survive a fresh list, and select none stays none', () => {
+  const src = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const code = src.slice(src.indexOf('const npmTickable = '), src.indexOf('// kind: plan (check)'));
+  const box = { npmState: { picked: new Set(), seen: null, cleared: false } };
+  require('node:vm').runInNewContext(`${code}\nthis.go = npmTicks;`, box);
+  const row = (id, o) => ({ id, status: 'new', ...o });
+  const rows = [row('a'), row('b'), row('c'), row('hid', { hidden: true }), row('off', { off: true }), row('me', { self: true }), row('there', { status: 'exists' })];
+  const go = (l) => { box.go(l); return [...box.npmState.picked].sort().join(); };
+  assert.equal(go(rows), 'a,b,c');
+  box.npmState.picked.delete('b');
+  assert.equal(go(rows), 'a,c');
+  assert.equal(go([...rows.slice(1), row('fresh')]), 'c,fresh'); // a was created; a new app starts ticked
+  assert.equal(go(rows.map((r) => (r.id === 'there' ? row('there') : r))), 'c'); // its host was just removed: not ticked to put it back
+  box.npmState.picked = new Set(); box.npmState.cleared = true;
+  assert.equal(go([...rows, row('fresh2')]), '');
+});

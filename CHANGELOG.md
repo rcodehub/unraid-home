@@ -2,7 +2,9 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
-## 1.21.0 — 2026-12-22
+## 1.21.1 — 2026-12-22
+
+Covers 1.21.0 and 1.21.1.
 
 Added
 - **Tailnet links.** If you use Tailscale, **Open apps by → Tailnet** at the top changes every tile to its tailnet address and lists only the apps that have one. Apps that use Unraid's **Use Tailscale** option or **TSDProxy** are found by themselves, with whatever host name you gave them; you enter your tailnet's name once (**Settings → Reaching apps from the internet → Tailnet name**).
@@ -10,6 +12,10 @@ Added
   - Each tile has a **Tailnet URL** for anything set up another way, or to correct a name. Enter `-` to leave an app out.
   - Over the internet, tailnet addresses are only shown after signing in with the password, like home-network ones. Without Tailscale nothing changes, and **Offer tailnet links** turns it off.
 - **One clear switch for links.** **Open apps by** has its own row with Home network, Tailnet and Internet, how many apps each has, and where those links work. **Internet** is now there at home too, to try your public addresses or copy one; turn that off with **At home: offer internet links**. The row only appears when there is something to choose.
+- **Select none on the Proxies page.** One button unticks every missing app, so you can pick just the few you want; with nothing ticked it becomes **Select all**.
+
+Fixed
+- The Proxies page ticked everything again after each action, such as No proxy or Rename on one app. It now keeps your ticks. The homepage's own host is no longer ticked to begin with.
 
 ## 1.20.0 — 2026-12-21
 

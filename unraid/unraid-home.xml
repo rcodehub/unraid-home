@@ -21,7 +21,8 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
-### 2026-12-22 — 1.21.0
+### 2026-12-22 — 1.21.1
+- Proxies page: Select none / Select all, and your ticks are kept after each action.
 - Open apps by Home network, Tailnet or Internet: one clear row at the top, also at home. Tailnet uses their Tailscale addresses. Unraid's Use Tailscale option and TSDProxy are detected; enter your tailnet's name once in Settings.
 
 ### 2026-12-21 — 1.20.0

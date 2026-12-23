@@ -494,7 +494,7 @@ function remoteBox(d) {
  * Nginx Proxy Manager: every app that could have a proxy host and what NPM has for it. Create what is
  * missing, remove what should not be reachable, and mark apps "no proxy" so they are never created.
  */
-const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), confirm: null, filter: '', checkedAt: null, renaming: null };
+const npmState = { plan: null, results: null, kind: '', busy: false, error: '', picked: new Set(), seen: null, confirm: null, filter: '', checkedAt: null, renaming: null };
 
 // One line saying what the last check found, for the toast and under the buttons.
 function npmSummary(rows) {
@@ -511,6 +511,20 @@ function npmSummary(rows) {
   return parts.join(', ');
 }
 
+/*
+ * Which missing hosts are ticked. The first list starts with every app that is on the homepage and not set to "no
+ * proxy"; this homepage itself is only ever ticked by hand. After that the ticks are yours: each action brings a
+ * fresh list, and only an app that wasn't on it before gets a tick, unless you had cleared them all.
+ */
+const npmTickable = (rows) => rows.filter((x) => x.status === 'new' && !x.hidden && !x.off && !x.self).map((x) => x.id);
+function npmTicks(rows) {
+  const can = new Set(rows.filter((x) => x.status === 'new' && !x.off).map((x) => x.id));
+  const { seen, picked } = npmState;
+  const cleared = seen && !picked.size && npmState.cleared;
+  npmState.picked = new Set([...[...picked].filter((id) => can.has(id)), ...(cleared ? [] : npmTickable(rows).filter((id) => !seen || !seen.has(id)))]);
+  npmState.seen = new Set([...(seen || []), ...rows.map((x) => x.id)]);
+}
+
 // kind: plan (check) | sync (create) | remove | proxy. A check started by the page itself (opening it, or
 // after changing a setting) passes quiet, so only a check you asked for pops up a message.
 async function npmCall(kind, body, quiet) {
@@ -524,8 +538,7 @@ async function npmCall(kind, body, quiet) {
     npmState.results = r.results || null;
     npmState.kind = kind;
     npmState.confirm = null;
-    // Ticked to start with: missing hosts for apps that are on the homepage and not set to "no proxy".
-    npmState.picked = new Set(r.rows.filter((x) => x.status === 'new' && !x.hidden && !x.off).map((x) => x.id));
+    npmTicks(r.rows);
     if (r.results && (kind === 'sync' || kind === 'remove')) {
       const ok = r.results.filter((x) => x.ok).length, bad = r.results.length - ok;
       const verb = kind === 'sync' ? 'Created' : 'Removed';
@@ -657,7 +670,7 @@ function npmRow(r, n, failed, made) {
   if (r.status === 'new' && !r.off) {
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = npmState.picked.has(r.id);
     cb.setAttribute('aria-label', `Create ${r.domain}`);
-    cb.addEventListener('change', () => { if (cb.checked) npmState.picked.add(r.id); else npmState.picked.delete(r.id); render(); });
+    cb.addEventListener('change', () => { if (cb.checked) npmState.picked.add(r.id); else npmState.picked.delete(r.id); npmState.cleared = !npmState.picked.size; render(); });
     row.append(cb);
   } else row.append(el('span', 'npm-pad'));
 
@@ -825,6 +838,15 @@ function proxiesPage(d) {
     go.title = 'Create proxy hosts for the ticked apps';
     go.addEventListener('click', () => npmCall('sync', { ids: [...npmState.picked] }));
     bar.append(go);
+    // One button: clears the ticks, and once there are none, ticks them all again.
+    const some = npmState.picked.size > 0;
+    if (some || addable.length) {
+      const flip = el('button', 'btn', some ? 'Select none' : 'Select all');
+      flip.type = 'button'; flip.id = 'px-flip'; flip.disabled = npmState.busy;
+      flip.title = some ? 'Untick every app' : 'Tick every missing app on your homepage';
+      flip.addEventListener('click', () => { npmState.picked = new Set(some ? [] : npmTickable(p.rows)); npmState.cleared = some; render(); $('#px-flip')?.focus(); });
+      bar.append(flip);
+    }
   }
   if (addable.length) {
     const all = el('button', 'btn', `Add all missing (${addable.length})`);
