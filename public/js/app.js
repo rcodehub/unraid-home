@@ -76,6 +76,7 @@ async function load(quiet) {
     const y = window.scrollY;
     render();
     if (y) window.scrollTo(0, y);
+    resumePwChange(d);
   } catch (e) {
     loadFailed = true;
     showBanner(e.network ? `${e.message} Trying again every ${POLL_MS / 1000} seconds.` : `Could not load the homepage: ${e.message}`);
@@ -1748,12 +1749,26 @@ $('#logout').addEventListener('click', async () => {
 });
 
 const pwDialog = $('#pw-dialog');
-$('#change-pw').addEventListener('click', () => {
+function openPwDialog() {
   $('#pw-form').reset();
   $('#pw-error').hidden = true;
   pwDialog.showModal();
   $('#pw-form').elements.current.focus();
-});
+}
+$('#change-pw').addEventListener('click', openPwDialog);
+
+// Changing the password needs a real sign-in, which the home network doesn't ask for. Settings sends you to
+// the login page and leaves a note in this tab, so the form opens when you come back.
+const PW_NOTE = 'pw-after-login';
+function signInToChangePw() {
+  try { sessionStorage.setItem(PW_NOTE, String(Date.now())); } catch { /* you just press the button again */ }
+  location.href = 'login';
+}
+function resumePwChange(d) {
+  let at = 0;
+  try { at = Number(sessionStorage.getItem(PW_NOTE)); sessionStorage.removeItem(PW_NOTE); } catch { return; }
+  if (at && Date.now() - at < 10 * 60e3 && d.auth && d.auth.canChangePassword && !pwDialog.open) openPwDialog();
+}
 $('#pw-cancel').addEventListener('click', () => pwDialog.close());
 $('#pw-form').addEventListener('submit', async (e) => {
   e.preventDefault();

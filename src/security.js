@@ -769,6 +769,8 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
       loginOn: S.authOn,                 // a login exists, even if this visitor was let through without it
       signedIn: ctx.authed && !ctx.bypass,
       canChangePassword: S.authOn && !ctx.bypass && pw && pw.source !== 'env' && ctx.canEdit,
+      // Why the button can't be used, for someone who may change settings: set in the template, not a secret itself.
+      passwordFromEnv: !!(S.authOn && ctx.canEdit && pw && pw.source === 'env'),
       totp: { on: !!tf, canManage: S.authOn && !ctx.bypass && ctx.canEdit, recoveryLeft: tf ? tf.recovery.length : 0 },
       session: {
         requireLoginLan: l.requireLoginLan,

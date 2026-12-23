@@ -16,7 +16,7 @@ The exceptions are the few settings marked *Unraid template only* (the Docker ad
 
 **Taking effect.** Most settings apply on the next request — change the title, the country filter or a Cloudflare token and it is live. A few are read once when the container starts: those are marked *needs a restart* and listed in a notice at the top after you save them.
 
-**Secrets** (tokens, webhook addresses, the NPM and SMTP passwords) are stored in `options.json` with the same 0600 permissions as the other private files in `/config`, and are never sent to the browser — the page is only told whether one is set, and you can replace or clear it. The **login password is deliberately not there**: it has its own *Change password* flow and is only ever stored as a hash.
+**Secrets** (tokens, webhook addresses, the NPM and SMTP passwords) are stored in `options.json` with the same 0600 permissions as the other private files in `/config`, and are never sent to the browser — the page is only told whether one is set, and you can replace or clear it. The **login password is deliberately not there**: change it with the *Change password* button under **Signing in and access**; it is only ever stored as a hash.
 
 `options.json` is not part of Export settings, so a settings backup never contains your tokens.
 

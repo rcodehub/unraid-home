@@ -22,6 +22,7 @@
   <Date>2026-10-19</Date>
   <Changes>
 ### 2026-12-22 — 1.21.1
+- Change your password under Settings, Signing in and access.
 - Proxies page: Select none / Select all, and your ticks are kept after each action.
 - Open apps by Home network, Tailnet or Internet: one clear row at the top, also at home. Tailnet uses their Tailscale addresses. Unraid's Use Tailscale option and TSDProxy are detected; enter your tailnet's name once in Settings.
 
@@ -83,7 +84,7 @@
   <Config Name="Update status file" Target="/unraid-update-status.json" Default="/var/lib/docker/unraid-update-status.json" Mode="ro" Description="Optional. Lets tiles show an Update badge for containers Unraid says are out of date. Read-only." Type="Path" Display="advanced" Required="false" Mask="false">/var/lib/docker/unraid-update-status.json</Config>
   <Config Name="Disk stats: array" Target="/mnt/user" Default="/mnt/user" Mode="ro" Description="Optional. Read-only. Lets the stats strip show array usage." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/user</Config>
   <Config Name="Disk stats: cache" Target="/mnt/cache" Default="/mnt/cache" Mode="ro" Description="Optional. Read-only. Lets the stats strip show cache usage." Type="Path" Display="advanced" Required="false" Mask="false">/mnt/cache</Config>
-  <Config Name="Password" Target="PASSWORD" Default="" Mode="" Description="Login password (12+ characters). Leave blank to have one generated on first start; it is printed once in this container's log and stored only as a salted hash. This is the one setting the Settings page cannot change; use Change password there instead once the container is running." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Password" Target="PASSWORD" Default="" Mode="" Description="Login password (12+ characters). Leave blank to have one generated on first start; it is printed once in this container's log and stored only as a salted hash. If you leave it blank, you can change the password later on the page: Settings, Signing in and access, Change password. A password set here can only be changed here." Type="Variable" Display="always" Required="false" Mask="true"></Config>
   <Config Name="Docker address" Target="DOCKER_HOST" Default="unix:///var/run/docker.sock" Mode="" Description="Where to ask about containers. Leave as-is when the Docker socket above is mapped in. Use tcp://docker-socket-proxy:2375 if you run a socket proxy instead (recommended when this page is reachable from the internet). Settings page shows this one read-only." Type="Variable" Display="advanced" Required="false" Mask="false">unix:///var/run/docker.sock</Config>
   <Config Name="Trust proxy headers" Target="TRUST_PROXY" Default="true|false" Mode="" Description="On (default) believes the address headers from a reverse proxy or Cloudflare tunnel on your network, so the real visitor address and country are recorded. Turn off only if nothing in front of this page adds those headers. Settings page shows this one read-only." Type="Variable" Display="advanced" Required="false" Mask="false">true</Config>
 </Container>

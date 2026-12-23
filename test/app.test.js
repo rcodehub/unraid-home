@@ -1668,3 +1668,41 @@ test('Proxies page: ticks survive a fresh list, and select none stays none', () 
   box.npmState.picked = new Set(); box.npmState.cleared = true;
   assert.equal(go([...rows, row('fresh2')]), '');
 });
+
+test('change password: a generated one can be changed after signing in, one from the template cannot', async () => {
+  const dir = path.join(tmp, 'pwchange');
+  const p = spawn(process.execPath, [path.join(root, 'src/server.js')], {
+    env: { ...process.env, DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18670', CONFIG_DIR: dir, PASSWORD: '' }, stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  procs.push(p);
+  let log = '';
+  p.stdout.on('data', (b) => { log += b; });
+  await waitFor('http://127.0.0.1:18670/api/health');
+  const first = /password is\s+(\S+)/.exec(log)[1];
+  const c = client('http://127.0.0.1:18670'), next = 'a brand new phrase';
+  const auth = async () => (await c('GET', '/api/home')).json.auth;
+
+  // let in from home without signing in: Settings offers to sign in, and the server refuses the change
+  let a = await auth();
+  assert.deepEqual([a.loginOn, a.canChangePassword, a.passwordFromEnv], [true, false, false]);
+  assert.equal((await c('POST', '/api/password', { current: first, next })).status, 403);
+
+  assert.equal((await c('POST', '/api/login', { password: first })).status, 200);
+  a = await auth();
+  assert.equal(a.canChangePassword, true);
+  assert.equal((await c('POST', '/api/password', { current: 'not the password', next })).status, 401);
+  assert.equal((await c('POST', '/api/password', { current: first, next })).status, 200);
+  const other = client('http://127.0.0.1:18670');
+  assert.equal((await other('POST', '/api/login', { password: first })).status, 401);
+  assert.equal((await other('POST', '/api/login', { password: next })).status, 200);
+
+  // set in the template: the page is told so at home, and nothing about it over the internet
+  const t = client(base('auth'));
+  assert.equal((await t('POST', '/api/login', { password: PW })).status, 200);
+  a = (await t('GET', '/api/home')).json.auth;
+  assert.deepEqual([a.canChangePassword, a.passwordFromEnv], [false, true]);
+  assert.equal((await t('POST', '/api/password', { current: PW, next })).status, 400);
+  const far = { 'X-Forwarded-For': '203.0.113.77' }, w = client(base('auth'));
+  assert.equal((await w('POST', '/api/login', { password: PW }, far)).status, 200);
+  assert.equal((await w('GET', '/api/home', undefined, far)).json.auth.passwordFromEnv, false);
+});

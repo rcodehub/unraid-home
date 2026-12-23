@@ -13,6 +13,7 @@ Added
   - Over the internet, tailnet addresses are only shown after signing in with the password, like home-network ones. Without Tailscale nothing changes, and **Offer tailnet links** turns it off.
 - **One clear switch for links.** **Open apps by** has its own row with Home network, Tailnet and Internet, how many apps each has, and where those links work. **Internet** is now there at home too, to try your public addresses or copy one; turn that off with **At home: offer internet links**. The row only appears when there is something to choose.
 - **Select none on the Proxies page.** One button unticks every missing app, so you can pick just the few you want; with nothing ticked it becomes **Select all**.
+- **Change password in Settings.** **Settings → Signing in and access** now has a **Change password** button. If you aren't signed in (your home network doesn't ask), it sends you to sign in first and then opens the form. If the password is set in the Unraid template, it says so. The **Password** button in Edit mode is still there.
 
 Fixed
 - The Proxies page ticked everything again after each action, such as No proxy or Rename on one app. It now keeps your ticks. The homepage's own host is no longer ticked to begin with.

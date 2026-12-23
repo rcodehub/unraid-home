@@ -199,6 +199,28 @@ function setField(o, active) {
   return row;
 }
 
+// The login password isn't an ordinary setting (only its hash is kept), so it gets a button here, or the
+// reason there isn't one.
+function setPassword(a) {
+  const row = el('div', 'set-row set-password');
+  row.append(el('div', 'set-label', 'Login password'));
+  if (!a.loginOn) { row.append(el('p', 'set-help', 'The login is turned off, so there is no password to change.')); return row; }
+  if (a.passwordFromEnv) {
+    row.append(el('p', 'set-help', 'Your password is set by PASSWORD in the Unraid template. Change it there and press Apply.'));
+    return row;
+  }
+  const b = el('button', 'btn', a.canChangePassword ? 'Change password' : 'Sign in to change password');
+  b.type = 'button';
+  b.id = 'set-change-pw';
+  b.addEventListener('click', () => (a.canChangePassword ? openPwDialog() : signInToChangePw()));
+  const ctl = el('div', 'set-control');
+  ctl.append(b);
+  row.append(ctl, el('p', 'set-help', a.canChangePassword
+    ? 'You need the current password. Changing it signs your other devices out.'
+    : 'Your home network doesn\'t ask you to sign in, but changing the password does. The form opens once you have signed in.'));
+  return row;
+}
+
 function settingsBox(d) {
   const box = el('section', 'remote-box set-box');
   box.append(el('h3', 'npm-title', 'Settings'));
@@ -207,7 +229,7 @@ function settingsBox(d) {
   if (!setState.data) { setLoad(); box.append(el('p', 'hint', 'Loading settings…')); return box; }
 
   const data = setState.data;
-  box.append(el('p', 'hint', `What you set here is kept in ${data.file}, so you do not have to edit the Unraid template again. Reset on a setting hands it back to the variable (or the built-in default). Settings marked "Unraid template only" are the few the container needs before it can start, so they are changed in the template. The login password is not here — use Change password in the Security panel.`));
+  box.append(el('p', 'hint', `What you set here is kept in ${data.file}, so you do not have to edit the Unraid template again. Reset on a setting hands it back to the variable (or the built-in default). Settings marked "Unraid template only" are the few the container needs before it can start, so they are changed in the template. The login password is under Signing in and access.`));
 
   if (data.restartNeeded && data.restartNeeded.length) {
     const warn = el('p', 'set-restart');
@@ -236,6 +258,7 @@ function settingsBox(d) {
   const shown = g.options.filter((o) => setState.advanced || !o.advanced);
   const active = (d.notify && d.notify.channels) || [];
   const list = el('div', 'set-list');
+  if (g.id === 'security') list.append(setPassword(d.auth || {}));
   for (const o of shown) list.append(setField(o, active));
   box.append(list);
 
