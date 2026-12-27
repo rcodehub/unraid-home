@@ -1494,14 +1494,22 @@ test('tile look: saved, checked, stored as differences only, the same for the in
   await c('PUT', '/api/tiles', {});
   assert.deepEqual(await tiles(), {});
 
-  // List and Compact groups keep the icon beside the text; a stacked tile has no right-hand side.
-  box.state.data.tiles = { arrange: 'above', iconSize: 72, name: false };
-  assert.equal(x.tileLookFor('grid').arrange, 'above');
-  assert.equal(x.tileLookFor('grid').status, 'corner');
-  assert.equal(x.tileLookFor('list').arrange, 'beside');
-  assert.deepEqual([x.tileLookFor('compact').arrange, x.tileLookFor('compact').iconSize, x.tileLookFor('compact').name], ['beside', 44, true]);
+  // Every layout follows every option; a stacked tile has no right-hand side, so its status goes in the corner.
+  const looks = [...x.TILE_PRESETS.map((p) => p.look).filter((l) => Object.keys(l).length), { arrange: 'above', iconSize: 128, name: false, width: 300 },
+    { iconSize: 42, nameSize: 22, nameLines: 3, status: 'above', statusText: 'uptime', usage: true, net: true, ports: true, version: true }];
+  for (const look of looks) {
+    box.state.data.tiles = look;
+    const grid = plain(x.tileLookFor('grid'));
+    for (const layout of ['list', 'row', 'compact']) assert.deepEqual(plain(x.tileLookFor(layout)), grid, `${layout}: ${JSON.stringify(look)}`);
+    if (look.arrange === 'above' && !look.status) assert.equal(grid.status, 'corner');
+  }
+  // Nothing chosen: Compact has its own small tiles. The small print can still be added to them.
   box.state.data.tiles = {};
   assert.equal(x.tileLookFor('compact').iconSize, 28);
+  assert.equal(x.tileLookFor('list').iconSize, 42);
+  box.state.data.tiles = { ports: true };
+  assert.deepEqual([x.tileLookFor('compact').iconSize, x.tileLookFor('compact').ports], [28, true]);
+  box.state.data.tiles = {};
 
   // The words: trouble is always named, and without Docker's text (the internet view) only the state is said.
   const w = (state, status, health) => x.statusWords({ state, status, health }, 'uptime');

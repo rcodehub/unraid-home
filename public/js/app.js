@@ -375,7 +375,7 @@ function render() {
 
 const DRAG_TYPE = 'application/x-unraid-home-tile';
 const LAYOUTS = [['grid', 'Grid'], ['list', 'List ↕'], ['row', 'Row ↔'], ['compact', 'Compact']];
-const LAYOUT_HELP = 'Grid: tiles wrap across the width · List ↕: one per line, vertical · Row ↔: one horizontal, scrolling line · Compact: small tiles';
+const LAYOUT_HELP = 'Grid: tiles wrap across the width · List ↕: one per line, vertical · Row ↔: one horizontal, scrolling line · Compact: less space around each tile';
 const layoutOf = (g) => (state.data.layouts && state.data.layouts[g]) || 'grid';
 
 function groupSection(g, list, idx, order) {

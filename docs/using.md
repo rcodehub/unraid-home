@@ -37,7 +37,7 @@ Also in Edit mode:
 
 - **Title** — the page title becomes a text box. Clearing it falls back to the `TITLE` variable.
 - **Groups** — add a group with the box at the bottom, rename one by clicking its name, reorder with ↑ / ↓, and delete with ✕ (anything in it moves to "Apps"). Renaming a group onto an existing name merges the two.
-- **Group layouts** — each group has a layout menu: **Grid** (tiles wrap across the width, the default), **List ↕** (one per line, vertical), **Row ↔** (a single horizontal line that scrolls sideways) and **Compact** (small tiles, name only). Mix them however you like.
+- **Group layouts** — each group has a layout menu: **Grid** (tiles wrap across the width, the default), **List ↕** (one per line, vertical), **Row ↔** (a single horizontal line that scrolls sideways) and **Compact** (less space in and around each tile, so more fit). Mix them however you like.
 - **Page layout** — the **Groups** menu in the top bar switches between **stacked** (groups one under another), **side by side** (groups flow into columns, as many as fit your screen) and **free-form**. In free-form, drag a group by its ⠿ handle to put it anywhere on the page (it snaps to a small grid) and drag the corner to change its width; groups can overlap if you want them to. Switching to free-form starts from where the groups are now, and new groups appear in a row at the bottom. Positions are saved as percentages of the page width, so they scale with the window; on a phone, free-form falls back to one column in your group order.
 - **Group order** — in stacked and side-by-side, drag a group's ⠿ handle onto another group to reorder (or use ↑ / ↓, which also work on a phone).
 - **Moving tiles** — **+ Add apps** on a group lists every app from all groups and pages; tick the ones you want and they move there together. Or drag a tile onto another group, or onto another page's **tab** to choose a group on that page. You can also open a tile and pick or type a group in its Group field. Tiles within a group are sorted A–Z.
@@ -63,11 +63,11 @@ Only choices that have apps are listed; with one kind of address the row isn't t
 - **Text** — show or hide the title and the description line, the title size, and whether long titles are cut off or wrap over 2 or 3 lines. A hidden title still shows when you point at the tile.
 - **Status** — where it goes: on the right, in the top corner, on the icon, before the title, on a **new line** above the title or at the bottom, as a coloured edge, or not at all. On the right or on its own line it can also say the state (*Running*, *Stopped*, *Unhealthy*) or how long it has been running. Over the internet it only ever says the state.
 
-Groups set to **List** or **Compact** keep the icon beside the text, and Compact shows everything about a third smaller. With the description line off, an app whose internet address isn't answering gets a coloured dot in front of its title instead.
+Every group follows these options, whatever its layout. **Compact** groups show small tiles with only the name while the look is **Classic**, and follow your choices as soon as you change it. With the description line off, an app whose internet address isn't answering gets a coloured dot in front of its title instead.
 
 To go back to the original look, pick **Classic**.
 
-**Also show** adds small print under the title, each with its own tick: **CPU and memory**, **network speed**, **ports**, and **version** (or the image's age when it doesn't say). On your home network only, and not in Compact groups. Apps that use the server's own network (host) have no network figures of their own.
+**Also show** adds small print under the title, each with its own tick: **CPU and memory**, **network speed**, **ports**, and **version** (or the image's age when it doesn't say). On your home network only. Apps that use the server's own network (host) have no network figures of their own.
 
 ## What Docker is doing
 

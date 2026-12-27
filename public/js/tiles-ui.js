@@ -45,18 +45,13 @@ function tilesDirty() { return !!tileDraft && !sameLook(tileDraft, savedLook());
 const STATUS_WORDS = ['end', 'above', 'below'];
 
 /*
- * The look for one group. List and Compact are about fitting more in, so they always keep the icon beside
- * the text; Compact also scales sizes down.
+ * The look for one group. Every layout follows every option. The one exception is Compact while the look is
+ * still Classic: with nothing chosen to follow, it keeps its own small tiles (name only).
  */
+const smallTiles = (layout, l = tileLook()) => layout === 'compact' && Object.keys(TILE_DEFAULTS).every((k) => TILE_EXTRAS.includes(k) || l[k] === TILE_DEFAULTS[k]);
 function tileLookFor(layout) {
   const l = { ...tileLook() };
-  if (layout === 'list' || layout === 'compact') l.arrange = 'beside';
-  if (layout === 'compact') {
-    l.iconSize = Math.min(44, Math.round(l.iconSize * 2 / 3)); l.nameSize = Math.round(l.nameSize * 9) / 10;
-    l.nameLines = 1; l.name = true; l.width = 0; for (const k of TILE_EXTRAS) l[k] = false;
-    if (l.status === 'above' || l.status === 'below') { l.status = 'end'; l.statusText = 'none'; }
-  }
-  if (layout === 'list') { l.name = true; l.width = 0; }
+  if (smallTiles(layout, l)) { l.iconSize = 28; l.nameSize = 13.5; }
   if (l.arrange === 'above' && l.status === 'end') l.status = 'corner'; // there is no "end" of a stacked tile
   if (!l.name && l.status === 'name') l.status = 'icon';
   if (!STATUS_WORDS.includes(l.status)) l.statusText = 'none';
@@ -69,12 +64,15 @@ function dressGrid(ul) {
   const layout = ul.dataset.layout;
   const l = tileLookFor(layout);
   const above = l.arrange === 'above';
+  const small = smallTiles(layout);
   ul.className = ['grid', `layout-${layout}`, `tiles-${l.arrange}`, above && l.align === 'left' && 'align-left', `frame-${l.frame}`,
     `ib-${l.iconBack}`, `st-${l.status}`, l.statusText !== 'none' && 'st-words', l.nameLines > 1 && 'name-wrap',
     // No box, nothing to draw on it; an outline has a border but no inside.
     l.frame !== 'plain' && l.borderColor !== 'theme' && `bc-${l.borderColor}`, l.frame === 'card' && l.shade !== 'none' && `shade-${l.shade} sc-${l.shadeColor}`,
-    l.frame === 'card' && l.shadow !== 'theme' && `shadow-${l.shadow}`, !l.name && 'no-name'].filter(Boolean).join(' ');
-  const auto = above ? Math.max(l.iconSize + 44, l.name ? Math.round(l.nameSize * 9) : 0, l.detail || l.ports || l.version ? 150 : 0, l.net ? 172 : l.usage ? 130 : 0) : 230 + Math.max(0, l.iconSize - 42) + Math.max(0, l.nameSize - 15) * 8 + (l.status === 'end' && l.statusText !== 'none' ? 80 : 0);
+    l.frame === 'card' && l.shadow !== 'theme' && `shadow-${l.shadow}`, !l.name && 'no-name', small && 'small-tiles'].filter(Boolean).join(' ');
+  const usual = above ? Math.max(l.iconSize + 44, l.name ? Math.round(l.nameSize * 9) : 0, l.detail || l.ports || l.version ? 150 : 0, l.net ? 172 : l.usage ? 130 : 0) : 230 + Math.max(0, l.iconSize - 42) + Math.max(0, l.nameSize - 15) * 8 + (l.status === 'end' && l.statusText !== 'none' ? 80 : 0);
+  // Compact tiles have less space around what's in them, so more fit across.
+  const auto = small ? 175 : usual - (layout === 'compact' ? (above ? 14 : 30) : 0);
   // On a phone, three stacked tiles or two side-by-side ones should fit across.
   const phone = above ? Math.min(auto, Math.max(l.iconSize + 28, l.name ? Math.round(l.nameSize * 6.8) : 0, l.net || l.version ? 150 : 0)) : Math.max(160, l.iconSize + 118) + (l.status === 'end' && l.statusText !== 'none' ? 110 : 0);
   const set = (k, v) => ul.style.setProperty(k, v);
@@ -89,7 +87,8 @@ function dressGrid(ul) {
   set('--name', `${l.nameSize}px`);
   set('--name-lines', l.nameLines);
   set('--tile-w', `${l.width || auto}px`);
-  set('--tile-w-phone', `${l.width || phone}px`);
+  set('--tile-w-phone', `${l.width || (small ? 175 : phone)}px`);
+  if (l.width) set('--list-w', `${l.width}px`); else ul.style.removeProperty('--list-w');
   set('--tile-w-row', `${l.width || (above ? auto : auto + 20)}px`);
 }
 
@@ -295,7 +294,7 @@ function tilesBuild() {
         ['above', 'New line, above the title'], ['below', 'New line, at the bottom'], ['edge', 'Coloured edge'], ['none', 'Don’t show']],
       null, (v) => ((v === 'above' || v === 'below') && look().statusText === 'none' ? { statusText: 'state' } : {})),
       choice('statusText', 'Shows', [['none', 'Dot'], ['state', 'Dot and state'], ['uptime', 'Dot and how long']], (l) => STATUS_WORDS.includes(tileLookFor('grid').status))),
-    h('p', { class: 'hint' }, 'This applies with every colour theme, for everyone who opens the page. Groups set to List or Compact keep the icon beside the text. Spacing and corners are in the theme (Colours, then Customize…).'));
+    h('p', { class: 'hint' }, 'This applies with every colour theme, for everyone who opens the page. Spacing and corners are in the theme (Colours, then Customize…).'));
   tilesSync();
 }
 

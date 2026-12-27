@@ -230,7 +230,7 @@ li.has-copy:not(:has(.dot)) .tile .text { padding-right: 24px; }
 .toast[hidden] { display: none; }
 
 /* Group layouts: grid (default, above) | list | row | compact */
-.grid.layout-list { grid-template-columns: 1fr; gap: 8px; max-width: 640px; }
+.grid.layout-list { grid-template-columns: minmax(0, 1fr); gap: 8px; max-width: var(--list-w, 640px); }
 .grid.layout-list .tile { min-height: 56px; }
 
 .grid.layout-row {
@@ -240,9 +240,9 @@ li.has-copy:not(:has(.dot)) .tile .text { padding-right: 24px; }
 body.editing .grid.layout-row { padding-top: 12px; }
 .grid.layout-row > li { flex: 0 0 min(var(--tile-w-row, 250px), 85vw); scroll-snap-align: start; }
 
-.grid.layout-compact { grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 8px; }
+.grid.layout-compact { gap: 8px; }
 .layout-compact .tile { min-height: 44px; padding: 7px 10px; gap: 9px; }
-.layout-compact .sub { display: none; }
+.small-tiles .sub { display: none; }
 .layout-compact li.has-copy .tile .text { padding-right: 0; }
 .layout-compact li.has-copy .copy-btn { opacity: 0; right: 28px; }
 .layout-compact li.has-copy:hover .copy-btn, .layout-compact li.has-copy .copy-btn:focus-visible,
@@ -262,6 +262,8 @@ body.editing .grid.layout-row { padding-top: 12px; }
 .tiles-above.st-below .tile > .status, .tiles-above.st-below .tile > .dot { margin-top: auto; }
 .name-wrap .name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--name-lines); line-clamp: var(--name-lines); white-space: normal; overflow-wrap: anywhere; text-wrap: balance; line-height: 1.25; }
 
+.layout-compact.tiles-above .tile { padding: 8px 6px; gap: 6px; }
+.layout-compact.tiles-above.align-left .tile { padding: 9px 10px; }
 @media (max-width: 640px) { .tiles-above:not(.align-left) .tile { padding-left: 5px; padding-right: 5px; } }
 
 /* the box around a tile */
@@ -359,7 +361,7 @@ body.editing #groups.page-columns > .group { margin: 0 0 14px; }
 #groups.page-columns > .new-group,
 #groups.page-columns > .empty,
 #groups.page-columns > .group.missing { column-span: all; }
-#groups.page-columns .grid.layout-list { max-width: none; }
+#groups.page-columns .grid.layout-list { max-width: var(--list-w, none); }
 
 #groups.page-columns .group-count { display: none; }
 .layout-select {

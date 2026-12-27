@@ -2,7 +2,7 @@
 
 Newest first, one section per release date, headed with the last version published that day. How things work is in the [guides](README.md#documentation).
 
-## 1.22.0 — 2026-12-27
+## 1.22.1 — 2026-12-27
 
 Added
 - **Your own bookmark folders.** Make a folder such as Media under **Bookmarks → Folders and order** and choose what goes in it. The download and every browser with the extension follow it.
@@ -10,6 +10,9 @@ Added
 
 Changed
 - Shorter README, changelog and template notes.
+
+Fixed
+- Groups set to **List** or **Compact** ignored some of the tile options. They now follow all of them.
 
 **Update the bookmarks extension to 1.4.0 as well.** Firefox does it by itself within a day. For Chrome and Edge, unzip the new download over the old folder and press reload on the extension's card.
 
