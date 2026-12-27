@@ -23,8 +23,10 @@ A self-populating homepage for Unraid: it discovers Docker containers and shows 
 
 ## Versions, changelog, docs
 - Bump `package.json` for each release (shown in the page footer). The extension has its own version: `extension/manifest.json` and `extension/manifest.firefox.json` must always match (a test checks).
-- `CHANGELOG.md`: newest first, **one section per date**; releases on the same date are merged into one section headed with the newest version. Write for users: what changed and what it means for them.
-- `unraid/unraid-home.xml` `<Changes>`: a short summary per date, newest first, in the same style.
+- `CHANGELOG.md`: newest first, **one section per date**; releases on the same date are merged into one section headed with the newest version. Write for users and keep it short: one line per change saying what they can now do or what was fixed. How it works goes in `docs/`, not here. Always keep what someone must know before updating.
+- `unraid/unraid-home.xml` `<Changes>`: the newest three dates only, even shorter, then the *Earlier* lines and the link to the changelog. Drop the oldest date when adding one.
+- `README.md` is an introduction: new features get a few words in an existing bullet, details go in `docs/`.
+- A test checks the lengths of all three; shorten the text rather than raising a limit.
 - Update the matching page in `docs/` with any behaviour change. Docs use plain language and say what the user sees and does.
 
 ## Bookmarks extension

@@ -22,63 +22,22 @@
   <Date>2026-10-19</Date>
   <Changes>
 ### 2026-12-27 — 1.22.0
-- Bookmarks: make your own folders, such as Media, and choose what goes in them (Bookmarks window, Folders and order). The bookmarks extension (update it to 1.4.0) follows them, or remembers folders you make in the browser itself.
+- Make your own bookmark folders, such as Media (Bookmarks, Folders and order).
+- Update the bookmarks extension to 1.4.0 to get them. It can also remember folders you make in the browser.
 
 ### 2026-12-22 — 1.21.1
+- Open apps by Home network, Tailnet or Internet.
 - Change your password under Settings, Signing in and access.
-- Proxies page: Select none / Select all, and your ticks are kept after each action.
-- Open apps by Home network, Tailnet or Internet: one clear row at the top, also at home. Tailnet uses their Tailscale addresses. Unraid's Use Tailscale option and TSDProxy are detected; enter your tailnet's name once in Settings.
+- Proxies page: Select none / Select all.
 
 ### 2026-12-21 — 1.20.0
-- Moving apps between pages: + Add apps on each group, or drag a tile onto a page's tab.
-- New Containers window (click Containers at the top): busiest apps, recent activity, Docker disk space and details for each app. Problems are pointed out, and tiles can show CPU, memory, network, ports and version. Each part can be turned off.
-- Fixed: a group added on a second page went to the first page, and an empty page had no tab outside Edit mode.
-- New Tiles tab under Theme: bigger icons, icon above the text, status and title on their own lines, borders, shading and shadows, and twelve ready-made looks.
-- Runs on Node.js 26 with Alpine's latest security updates, and without npm, which it never used: far fewer reported vulnerabilities.
+- Move apps between pages, and choose how tiles look (Theme, Tiles).
+- New Containers window: busiest apps, recent activity, disk space and problems.
+- Runs on Node.js 26, without npm: far fewer reported vulnerabilities.
 
-### 2026-12-10 — 1.17.2
-- Each published version is now a GitHub release, and this template comes from the newest one.
-
-### 2026-11-30 — 1.17.1
-- When the page briefly can't reach the server (or a browser extension blocks a request) it says so plainly, and the Visitors page's lists recover by themselves.
-
-### 2026-11-29 — 1.17.0
-- Arrange your bookmarks in your own order in the Bookmarks window (drag or ↑ ↓); the download and the extension follow it.
-- The bookmarks extension (1.3.0) can instead keep whatever order you drag bookmarks into in that browser.
-
-### 2026-11-27 — 1.16.0
-- Bookmarks (the file and the extension) now start with a bookmark to the homepage itself.
-- The bookmarks extension says when a newer version is waiting (and the bottom of the page does too); in Firefox it updates itself.
-- The Proxies page works out which container each Nginx Proxy Manager host forwards to, so hosts you made yourself under your own names are matched to their app (and used as its address) instead of being listed as having no container.
-- The homepage's own proxy host is recognised too, and Add all / Remove all leave it alone.
-
-### 2026-11-26 — 1.15.2 (1.12.0 to 1.15.2)
-- A browser extension for Chrome, Edge, Brave and Firefox keeps a bookmarks folder of your apps up to date by itself while you're on your home network; download it from the bottom of the page or the Bookmarks window.
-- A Security overview on the Visitors page: a checklist of how the page is protected, current lockouts with Unlock, attackers and sign-ins from the internet.
-- The activity list shows allowed access as well as blocked, with Load more; click any address to see who it belongs to and what it did.
-- The version number at the bottom of the page.
-- Clearer about which settings you need when your Cloudflare tunnel already works: just the main domain (and Nginx Proxy Manager's login for the Proxies page).
-
-### 2026-11-14 — 1.11.0
-- Rename an app's internet address on the Proxies page (npm.example.com instead of nginxproxymanager.example.com), with its Nginx Proxy Manager host renamed to match.
-
-### 2026-10-22 — 1.10.2 (1.10.0 to 1.10.2)
-- Download every app as a browser bookmarks file, in one "Server" folder, from a Bookmarks link beside the clock.
-- Proxy hosts that forward to the container name count as working, so their internet addresses appear in the bookmarks file and the internet view.
-
-### 2026-10-20 — 1.9.2 (1.6.2 to 1.9.2)
-- Full control of Nginx Proxy Manager from a Proxies page: create, remove, Add all missing, Remove all, "no proxy" and a per-app Auto-create choice, with filters and automatic-creation controls.
-- The internet view only shows apps that really have a proxy host, and when signed in can switch to your home-network links; its tiles show the address they open.
-- Typing on the Settings page no longer loses focus; the icon loads from the main branch of Unraid-CA-Apps.
-
-### 2026-10-19 — 1.6.1 (1.1.0 to 1.6.1)
-- Settings now live on a Settings page on the homepage, grouped and explained (saved in /config/options.json). The template keeps only what the container needs to start (Docker address, proxy trust, password, mapped folders); anything you already set is still used.
-- Your home network no longer needs a login by default (REQUIRE_LOGIN_LAN=true restores it); separate sign-in timeouts for home and internet.
-- Visitor history and a Visitors page (page loads, sign-ins, blocked requests, scans, apps opened, per-app availability) kept as plain files in /config/analytics; connection status for Nginx Proxy Manager and Cloudflare.
-- A clock beside the page title: digital, analog or both.
-
-### 2026-10-18 — 1.0.1 (1.0.0 and 1.0.1)
-- First stable release, followed by security review fixes (proxy-header handling, lockout limits) and socket-proxy setup docs.
+### Earlier
+- Updating from 1.0: your home network no longer needs a login by default. Turn it back on under Settings, Signing in and access.
+- All versions: https://github.com/rcodehub/unraid-home/blob/main/CHANGELOG.md
   </Changes>
   <Config Name="WebUI Port" Target="8080" Default="8484" Mode="tcp" Description="Port the homepage is served on" Type="Port" Display="always" Required="true" Mask="false">8484</Config>
   <Config Name="Docker socket" Target="/var/run/docker.sock" Default="/var/run/docker.sock" Mode="ro" Description="Used to discover containers (and, only if you turn on Container controls, to start/stop/restart them). Note: the read-only flag does not limit what the Docker API allows." Type="Path" Display="advanced" Required="true" Mask="false">/var/run/docker.sock</Config>

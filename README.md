@@ -6,13 +6,12 @@ A self-populating homepage for your [Unraid](https://unraid.net) server. It find
 
 ## What it does
 
-- **Finds your apps by itself.** Tiles appear and disappear as containers come and go, with links and icons taken from your Unraid templates.
-- **Make it yours.** Rename, regroup, hide and pin tiles, add your own links and pages, pick from ten themes or build your own — all from the page, no files to edit.
-- **Keeps an eye on things.** Status dots, *Update available* badges, server stats, and alerts by ntfy, Gotify, Discord, webhook or email.
-- **Safe to open to the internet.** A login (with optional authenticator app), lockouts, country filters, and a reduced view for visitors from outside.
-- **Sees who's knocking.** A security checklist, who's locked out, who signed in from outside, and a history of every visit, sign-in and blocked request; click any address to see who it belongs to.
-- **Internet access made easy (optional).** Manages your Nginx Proxy Manager proxy hosts for you, and can set up the Cloudflare side of a new tunnel.
-- **Bookmarks.** Download your apps as a bookmarks file, or let the browser extension keep a bookmarks folder up to date.
+- **Finds your apps by itself**, with links and icons taken from your Unraid templates.
+- **Make it yours.** Groups, pages, pinned tiles, your own links, ten themes and a tile designer, all from the page.
+- **Keeps an eye on things.** Status, update badges, server stats, container problems, and alerts by ntfy, Gotify, Discord, webhook or email.
+- **Safe to open to the internet.** A login with optional authenticator app, lockouts, country filters, a reduced view for outside visitors, and a history of who visited.
+- **Internet access made easy (optional).** Manages your Nginx Proxy Manager hosts and can set up the Cloudflare side of a new tunnel. Tailscale addresses work too.
+- **Bookmarks.** Download your apps as a bookmarks file, or let the browser extension keep a bookmarks folder up to date, with your own folders and order.
 
 One small Node.js process, no database and no dependencies; everything it stores lives in one folder, `/config`.
 
@@ -24,17 +23,17 @@ Unraid-Home is in **Unraid's Community Applications**:
 2. Click **Install**, check the port (default **8484**), and **Apply**.
 3. Open `http://<server-ip>:8484`.
 
-Updates show up on the Docker tab like any other app. To build the image yourself, run it without Unraid, or see what each folder mapping is for, read **[Installing and updating](docs/install.md)**.
+Folder mappings, updates and running it without Unraid: **[Installing and updating](docs/install.md)**.
 
 ## First start
 
 1. **Get the password.** Unless you set one in the template, a password is generated and printed **once** in the container's log (Docker tab → Unraid-Home → Logs). Write it down.
 2. **Open the page.** Your containers are already there. On your home network you don't need to sign in.
-3. **Tidy up.** Click **Edit** to rename, regroup, hide or pin tiles, and **Settings** for everything else. Every setting is explained right there on the page.
+3. **Tidy up.** Click **Edit** to rename, regroup, hide or pin tiles, and **Settings** for everything else.
 
 ## Bookmarks extension
 
-The **Unraid Home Bookmarks** extension keeps a bookmarks folder of your apps up to date by itself while you're on your home network.
+**Unraid Home Bookmarks** keeps a bookmarks folder of your apps up to date while you're on your home network.
 
 **⬇ Download: [Chrome / Edge / Brave](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.zip) · [Firefox](https://github.com/rcodehub/unraid-home/releases/download/bookmarks-extension/unraid-home-bookmarks.xpi)** — or use the *Bookmarks extension* link at the bottom of your homepage.
 

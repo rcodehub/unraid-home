@@ -1837,3 +1837,21 @@ test('bookmarks extension: folders you make in the browser are remembered, and w
   await reconcile('1', wanted({ ...data, folders: [{ id: '@f1', name: 'Media', items: ['plex'] }], order: ['@f1'] }, s), st);
   assert.equal(show(), 'Media[Plex TV],Grafana,Radarr,Sonarr');
 });
+
+test('the README, changelog and template notes stay short, and the newest version is in both lists', () => {
+  const read = (f) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r/g, '');
+  const { version } = JSON.parse(read('package.json'));
+  const log = read('CHANGELOG.md');
+  const notes = /<Changes>([\s\S]*?)<\/Changes>/.exec(read('unraid/unraid-home.xml'))[1];
+  const heads = (t, re) => [...t.matchAll(re)].map((m) => [m[1], m[2]].sort().join(' '));
+  const inLog = heads(log, /^## (\S+) — (\S+)$/gm), inNotes = heads(notes, /^### (\S+) — (\S+)$/gm);
+  assert.ok(inLog[0].includes(version), 'CHANGELOG.md starts with this version');
+  assert.deepEqual(inNotes, inLog.slice(0, 3), 'the template lists the newest three dates');
+  const dates = [...log.matchAll(/^## \S+ — (\S+)$/gm)].map((m) => m[1]);
+  assert.deepEqual(dates, [...new Set(dates)].sort().reverse(), 'one section per date, newest first');
+  const tooLong = (t, max) => t.split('\n').filter((l) => l.length > max);
+  assert.deepEqual(tooLong(log, 260), [], 'one short line per change');
+  assert.deepEqual(tooLong(notes, 160), [], 'even shorter in the template');
+  assert.ok(notes.length < 1800, 'template notes');
+  assert.ok(read('README.md').length < 6500, 'README');
+});
