@@ -163,9 +163,23 @@
       <label class="check" id="bm-hidden-row"><input type="checkbox" id="bm-hidden"> Include apps hidden from the homepage</label>
       <div id="bm-notes"></div>
       <details class="bm-how bm-arrange" id="bm-arrange">
-        <summary>Arrange the order</summary>
+        <summary>Folders and order</summary>
         <p class="hint" id="bm-order-note"></p>
-        <ol class="bm-order" id="bm-order" aria-label="Bookmark order"></ol>
+        <button type="button" class="btn small" id="bm-new-folder">+ New folder</button>
+        <div class="bm-folder-form" id="bm-folder-form" role="group" aria-labelledby="bm-folder-title" hidden>
+          <strong id="bm-folder-title">New folder</strong>
+          <label>Name <input id="bm-folder-name" type="text" maxlength="60" placeholder="Media" autocomplete="off"></label>
+          <p id="bm-folder-error" class="error" role="alert" hidden></p>
+          <span class="hint">What goes in it</span>
+          <div class="bm-folder-items" id="bm-folder-items"></div>
+          <div class="bm-folder-btns">
+            <button type="button" class="btn small primary" id="bm-folder-save">Save folder</button>
+            <button type="button" class="btn small" id="bm-folder-cancel">Cancel</button>
+            <span class="spacer"></span>
+            <button type="button" class="btn small danger" id="bm-folder-delete">Delete folder</button>
+          </div>
+        </div>
+        <ol class="bm-order" id="bm-order" aria-label="Bookmark folders and order"></ol>
         <button type="button" class="btn small" id="bm-order-reset" hidden>Back to A to Z</button>
       </details>
       <details class="bm-how">

@@ -48,3 +48,4 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 .card h2 { font-size: 14px; margin: 0; }
 .saved { color: var(--ok); font-size: 13px; }
 .err { color: var(--bad); font-size: 13px; }
+.warn { margin: 0; color: var(--warn); font-size: 13px; }

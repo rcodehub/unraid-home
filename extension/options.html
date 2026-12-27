@@ -23,7 +23,7 @@
       <label class="field">
         <span>Folder name</span>
         <input id="folder" type="text" maxlength="80">
-        <span class="muted">The extension owns this folder: anything you add inside it is removed at the next sync. If a folder with this name is already there, it is taken over (handy if you imported the homepage's bookmarks file before).</span>
+        <span class="muted">The extension owns this folder: anything you add inside it is removed at the next sync, unless you keep your own arrangement (below). If a folder with this name is already there, it is taken over (handy if you imported the homepage's bookmarks file before).</span>
       </label>
       <label class="field">
         <span>Where</span>
@@ -43,8 +43,9 @@
       </label>
       <label class="check"><input id="groups" type="checkbox"><span>A sub-folder for each group on the page</span></label>
       <label class="check"><input id="hidden" type="checkbox"><span>Include apps hidden on the page</span></label>
-      <label class="check"><input id="keepOrder" type="checkbox"><span>Keep the order I arrange in this browser
-        <small class="muted">Off: the folder follows the order set in the homepage's Bookmarks window (A to Z until you arrange it). On: drag bookmarks anywhere within the folder and they stay put; new apps are added at the end.</small></span></label>
+      <label class="check"><input id="keepOrder" type="checkbox"><span>Keep the order and folders I arrange in this browser
+        <small class="muted">Off: the folder follows the order and folders set in the homepage's Bookmarks window, the same in every browser. On: arrange it yourself, here. Drag bookmarks anywhere within the folder, or into folders you make in it, and they stay put. Bookmarks of your own are left alone too. New apps are added at the end.</small></span></label>
+      <p id="keep-off" class="warn" role="status" hidden>When you save, the folder goes back to the homepage's arrangement: folders and bookmarks you added inside it yourself are removed. Move out anything you want to keep first.</p>
       <label class="field">
         <span>Sync every (minutes)</span>
         <input id="minutes" type="number" min="1" max="1440" step="1">

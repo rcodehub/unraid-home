@@ -21,6 +21,9 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
+### 2026-12-27 — 1.22.0
+- Bookmarks: make your own folders, such as Media, and choose what goes in them (Bookmarks window, Folders and order). The bookmarks extension (update it to 1.4.0) follows them, or remembers folders you make in the browser itself.
+
 ### 2026-12-22 — 1.21.1
 - Change your password under Settings, Signing in and access.
 - Proxies page: Select none / Select all, and your ticks are kept after each action.

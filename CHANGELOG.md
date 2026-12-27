@@ -2,6 +2,16 @@
 
 Newest first. Changes are grouped by release date: each heading names the last version published that day, and lists the versions it covers.
 
+## 1.22.0 — 2026-12-27
+
+Added
+- **Your own bookmark folders.** In the Bookmarks window, **Folders and order** (it was "Arrange the order") now has **+ New folder**: name it, such as Media, and tick what goes in it. You can also drag a bookmark onto a folder, or pick the folder from the menu beside it, and folders can be moved like bookmarks. They are kept on the server, so the download and every browser with the extension have the same ones.
+  - With **A sub-folder for each group** on, an app in one of your folders goes there instead of in its group's. A folder with the same name as a group holds both.
+  - With home-network and internet addresses side by side, your folders are in each.
+- **Folders you make in the browser are remembered** (extension 1.4.0). **Keep the order I arrange in this browser** is now **Keep the order and folders I arrange in this browser**: make folders inside the synced folder and drag bookmarks into them, and they stay there. Bookmarks of your own that you add are left alone too. An app that disappears for a while comes back to the folder you had it in.
+
+To get the folders, update the extension to 1.4.0 as well: Firefox does it by itself within a day; for Chrome and Edge, unzip the new download over the old folder and press reload on the extension's card.
+
 ## 1.21.1 — 2026-12-22
 
 Covers 1.21.0 and 1.21.1.

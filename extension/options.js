@@ -1,6 +1,7 @@
 'use strict';
 /* global api, DEFAULTS, getSettings, cleanUrl, originPattern */
 const $ = (s) => document.querySelector(s);
+let keeping = false; // the saved choice for "Keep the order and folders"
 
 async function fill() {
   const s = await getSettings();
@@ -12,6 +13,10 @@ async function fill() {
   $('#hidden').checked = !!s.hidden;
   $('#keepOrder').checked = !!s.keepOrder;
   $('#minutes').value = s.minutes;
+  // Turning your own arrangement off removes what you added, so say so before it's saved.
+  const warn = () => { $('#keep-off').hidden = !keeping || $('#keepOrder').checked; };
+  keeping = !!s.keepOrder;
+  $('#keepOrder').addEventListener('change', warn);
   const { status } = await api.storage.local.get('status');
   if (status) showStatus(status);
 }
@@ -50,6 +55,8 @@ async function save() {
   });
   $('#url').value = url;
   $('#minutes').value = minutes;
+  keeping = $('#keepOrder').checked;
+  $('#keep-off').hidden = true;
   note('Saved. Syncing…', 'saved');
   const st = await api.runtime.sendMessage({ type: 'sync' });
   note(st && st.ok ? 'Saved and synced.' : 'Saved.', st && st.ok ? 'saved' : '');

@@ -288,6 +288,7 @@ async function getApps() {
  *   "themes": [ { id, name, light, dark, common } ]   <- your custom themes
  *   "npmAutoSince": "2026-10-20T10:00:00.000Z"  <- when automatic proxy-host creation was turned on ("new containers only" counts from here)
  *   "bookmarkOrder": ["@home", "unraid", "plex"]  <- your order for the bookmarks (ids; "@home" is the homepage itself); the rest follow A to Z
+ *   "bookmarkFolders": [{ "id": "@fm3dia", "name": "Media", "items": ["plex", "sonarr"] }]  <- your own folders in the bookmarks; their ids can be in bookmarkOrder too
  *
  * Entries are created the first time a container is seen and are kept even if the
  * container is stopped or removed, so everything comes back as you left it.
@@ -364,7 +365,7 @@ const MAX_THEMES = 50;
 
 let settings = {
   apps: Object.create(null), links: [], title: '', groups: [], unraidGroup: '', layouts: {}, pageLayout: 'stacked', positions: {}, remoteDomain: '',
-  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '', bookmarkOrder: [], tiles: {},
+  themes: [], theme: '', mode: 'auto', notifyEvents: null, pages: [], groupPages: {}, npmAutoSince: '', bookmarkOrder: [], bookmarkFolders: [], tiles: {},
 };
 
 // The bookmark order: ids of apps and links (and BM_HOME, the homepage itself), unique, in order.
@@ -373,6 +374,22 @@ const BM_ORDER_ID = /^[@A-Za-z0-9][\w.:@-]{0,99}$/;
 function cleanBookmarkOrder(v) {
   if (!Array.isArray(v)) return [];
   return [...new Set(v.filter((x) => typeof x === 'string' && BM_ORDER_ID.test(x)))].slice(0, 500);
+}
+// Your own bookmark folders. A bookmark is in one folder at most, and two folders can't share a name (browsers
+// allow it, but nobody could tell them apart). Anything that doesn't fit is left out.
+const BM_FOLDER_ID = /^@f[a-z0-9]{1,12}$/;
+function cleanBookmarkFolders(v) {
+  const out = [], names = new Set(), ids = new Set(), taken = new Set();
+  for (const f of Array.isArray(v) ? v.slice(0, 50) : []) {
+    if (!f || typeof f.id !== 'string' || !BM_FOLDER_ID.test(f.id) || typeof f.name !== 'string') continue;
+    const name = f.name.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60).trim(); // eslint-disable-line no-control-regex
+    if (!name || ids.has(f.id) || names.has(name.toLowerCase())) continue;
+    ids.add(f.id); names.add(name.toLowerCase());
+    const items = cleanBookmarkOrder(f.items).filter((id) => !id.startsWith('@') && !taken.has(id));
+    for (const id of items) taken.add(id);
+    out.push({ id: f.id, name, items });
+  }
+  return out;
 }
 
 // "https://Home.Example.com/" -> "home.example.com"; anything that isn't a plausible domain -> ''
@@ -523,6 +540,7 @@ function normalizeSettings(s) {
     groupPages: cleanGroupPages(s.groupPages, pages),
     npmAutoSince: typeof s.npmAutoSince === 'string' && Number.isFinite(Date.parse(s.npmAutoSince)) ? new Date(s.npmAutoSince).toISOString() : '',
     bookmarkOrder: cleanBookmarkOrder(s.bookmarkOrder),
+    bookmarkFolders: cleanBookmarkFolders(s.bookmarkFolders),
     tiles: cleanTiles(s.tiles),
   };
 }
@@ -566,6 +584,7 @@ function serializeSettings() {
   if (settings.themes.length) out.themes = settings.themes;
   if (settings.npmAutoSince) out.npmAutoSince = settings.npmAutoSince;
   if (settings.bookmarkOrder.length) out.bookmarkOrder = settings.bookmarkOrder;
+  if (settings.bookmarkFolders.length) out.bookmarkFolders = settings.bookmarkFolders;
   if (Object.keys(settings.tiles).length) out.tiles = settings.tiles;
   out.apps = apps;
   out.links = settings.links;
@@ -839,6 +858,10 @@ async function buildPayload(ctx) {
     }
   }
 
+  const isShown = (id) => shownApps.some((a) => a.id === id) || shownLinks.some((l) => l.id === id);
+  const shownFolders = !remote ? settings.bookmarkFolders
+    : settings.bookmarkFolders.map((f) => ({ ...f, items: f.items.filter(isShown) })).filter((f) => f.items.length);
+
   return {
     dashboard,
     title: settings.title || CFG.title, hostIp: remote ? '' : CFG.hostIp, newTab: CFG.newTab,
@@ -871,8 +894,10 @@ async function buildPayload(ctx) {
     scannedAt: at, error: remote && error ? 'unavailable' : error, settingsError: remote && settingsError ? 'unreadable' : settingsError,
     apps: shownApps, missing: shownMissing, links: shownLinks, groups: shownGroups,
     layouts: settings.layouts, pageLayout: settings.pageLayout, positions: settings.positions, pages: settings.pages, groupPages: settings.groupPages,
-    // Over the internet only the ids of what that view shows, so a hidden app's name isn't given away.
-    bookmarkOrder: remote ? settings.bookmarkOrder.filter((id) => id === BM_HOME || shownApps.some((a) => a.id === id) || shownLinks.some((l) => l.id === id)) : settings.bookmarkOrder,
+    // Over the internet only what that view shows, so neither a hidden app nor a folder holding only hidden
+    // ones is given away.
+    bookmarkFolders: shownFolders,
+    bookmarkOrder: remote ? settings.bookmarkOrder.filter((id) => id === BM_HOME || isShown(id) || shownFolders.some((f) => f.id === id)) : settings.bookmarkOrder,
     themes: settings.themes, theme: settings.theme, mode: settings.mode, tiles: settings.tiles,
   };
 }
@@ -1362,7 +1387,8 @@ async function handleApi(req, res, rawPath, ctx) {
     const extension = extensionAvailable() && EXT_VERSION
       ? { version: EXT_VERSION, zip: '/downloads/unraid-home-bookmarks.zip', xpi: '/downloads/unraid-home-bookmarks.xpi' } : null;
     // order: your arrangement (ids, "@home" for the homepage); ids not in it follow A to Z.
-    return send(res, 200, { title: d.title, groups: d.groups, order: d.bookmarkOrder || [], items, extension, error: d.error || null, at: new Date().toISOString() });
+    // folders: your own folders [{ id, name, items: [ids] }]; an app in one goes there, not in its group's.
+    return send(res, 200, { title: d.title, groups: d.groups, order: d.bookmarkOrder || [], folders: d.bookmarkFolders || [], items, extension, error: d.error || null, at: new Date().toISOString() });
   }
 
   /*
@@ -1986,13 +2012,23 @@ async function handleApi(req, res, rawPath, ctx) {
     return send(res, 201, { ok: true, name, isNew, page: settings.groupPages[name] || settings.pages[0] || '' });
   }
 
-  // PUT /api/bookmarks/order  { "order": ["@home", "unraid", "plex", ...] }  — the bookmark order ([] = A to Z)
+  // PUT /api/bookmarks/order  { "order": ["@home", "unraid", "plex", ...], "folders": [{ id, name, items }] }
+  // — the bookmark order ([] = A to Z) and, when sent along, your own folders. Saved together, since moving a
+  // bookmark into a folder changes both.
   if (rawPath === '/api/bookmarks/order' && m === 'PUT') {
     const b = await readJson(req);
     if (!Array.isArray(b.order)) throw new HttpError(400, '"order" must be a list of app ids');
-    settings.bookmarkOrder = cleanBookmarkOrder(b.order);
+    let folders = settings.bookmarkFolders;
+    if ('folders' in b) {
+      if (!Array.isArray(b.folders)) throw new HttpError(400, '"folders" must be a list of folders');
+      if (b.folders.length > 50) throw new HttpError(400, 'That is more than 50 folders');
+      folders = cleanBookmarkFolders(b.folders);
+      if (folders.length !== b.folders.length) throw new HttpError(400, 'Each folder needs a name of its own');
+    }
+    settings.bookmarkFolders = folders;
+    settings.bookmarkOrder = cleanBookmarkOrder(b.order).filter((id) => !BM_FOLDER_ID.test(id) || folders.some((f) => f.id === id));
     await saveSettings();
-    return send(res, 200, { ok: true, order: settings.bookmarkOrder });
+    return send(res, 200, { ok: true, order: settings.bookmarkOrder, folders });
   }
 
   // PUT /api/groups  { "order": ["Media", "Downloads", ...] }  — reorder

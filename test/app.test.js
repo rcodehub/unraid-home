@@ -1361,36 +1361,55 @@ test('bookmark order: saved on the server, sent with the list, and never names h
   const B = 'http://127.0.0.1:18664';
   const lan = client(B);
   assert.equal((await lan('PUT', '/api/apps/backup-worker', { hidden: true })).status, 200);
-  assert.equal((await lan('PUT', '/api/bookmarks/order', { order: ['backup-worker', 'plex', '@home'] })).status, 200);
+  assert.equal((await lan('PUT', '/api/bookmarks/order', { order: ['backup-worker', '@f2', 'plex', '@f1', '@home'], folders: [{ id: '@f1', name: 'Media', items: ['plex', 'backup-worker'] }, { id: '@f2', name: 'Secret', items: ['backup-worker'] }] })).status, 200);
   const away = { 'X-Forwarded-For': '198.51.100.7' };
   const net = client(B);
   assert.equal((await net('POST', '/api/login', { password: PW }, away)).status, 200);
   const view = (await net('GET', '/api/home', undefined, away)).json;
   assert.ok(!view.apps.some((a) => a.id === 'backup-worker'), 'hidden apps are never sent over the internet');
-  assert.deepEqual(view.bookmarkOrder, ['plex', '@home']);
+  assert.deepEqual(view.bookmarkOrder, ['plex', '@f1', '@home']);
+  assert.deepEqual(view.bookmarkFolders, [{ id: '@f1', name: 'Media', items: ['plex'] }]);
   assert.equal((await net('PUT', '/api/bookmarks/order', { order: [] }, away)).status, 403);
 });
 
-test('bookmarks extension: follows the homepage order, or keeps the order you arranged in the browser', async () => {
-  const vm = require('node:vm');
-  // A small stand-in for the browser's bookmarks.
+// A small stand-in for the browser's bookmarks, with the bookmarks bar as folder 1. Like a browser, it refuses
+// to delete a folder that isn't empty with remove().
+function fakeBookmarks() {
   let next = 100;
   const nodes = new Map([['1', { id: '1', title: 'Bar', children: [] }]]);
   const kids = (id) => nodes.get(id).children.map((k) => nodes.get(k));
+  const detach = (id) => { for (const n of nodes.values()) if (n.children) n.children = n.children.filter((k) => k !== id); };
+  const tree = (id, parentId) => { const n = nodes.get(id); return { id, title: n.title, parentId, ...(n.url ? { url: n.url } : { children: n.children.map((k) => tree(k, id)) }) }; };
   const bookmarks = {
     getChildren: async (id) => kids(id).map((n) => ({ id: n.id, title: n.title, url: n.url, parentId: id, ...(n.url ? {} : { type: 'folder' }) })),
+    getSubTree: async (id) => [tree(id)],
     create: async ({ parentId, index, title, url }) => {
       const id = String(next++); nodes.set(id, { id, title, url, ...(url ? {} : { children: [] }) });
       const list = nodes.get(parentId).children; list.splice(index === undefined ? list.length : index, 0, id);
       return { id };
     },
     update: async (id, { title, url }) => { const n = nodes.get(id); if (title !== undefined) n.title = title; if (url !== undefined) n.url = url; },
-    move: async (id, { parentId, index }) => { for (const n of nodes.values()) if (n.children) n.children = n.children.filter((k) => k !== id); nodes.get(parentId).children.splice(index, 0, id); },
-    remove: async (id) => { for (const n of nodes.values()) if (n.children) n.children = n.children.filter((k) => k !== id); nodes.delete(id); },
+    move: async (id, { parentId, index }) => { detach(id); const list = nodes.get(parentId).children; list.splice(index === undefined ? list.length : index, 0, id); },
+    remove: async (id) => { assert.ok(!(nodes.get(id).children || []).length, 'only empty folders'); detach(id); nodes.delete(id); },
+    removeTree: async (id) => { detach(id); nodes.delete(id); },
   };
+  // "Plex", "Media[Sonarr,Plex]": what is where, in one line.
+  const show = (id = '1') => kids(id).map((n) => (n.url ? n.title : `${n.title}[${show(n.id)}]`)).join(',');
+  const find = (title, id = '1') => { for (const n of kids(id)) { if (n.title === title) return n.id; const f = n.children && find(title, n.id); if (f) return f; } return ''; };
+  return { bookmarks, kids, show, find };
+}
+const loadExtension = (bookmarks, names) => {
+  const box = { chrome: { runtime: { getURL: () => 'chrome-extension://abc/', getManifest: () => ({ version: '1.4.0' }) }, bookmarks }, URL };
+  require('node:vm').runInNewContext(`${fs.readFileSync(path.join(root, 'extension', 'sync.js'), 'utf8')}\nthis.x = { ${names} };`, box);
+  return box.x;
+};
+
+test('bookmarks extension: follows the homepage order, or keeps the order you arranged in the browser', async () => {
+  const vm = require('node:vm');
+  const { bookmarks, kids } = fakeBookmarks();
   const box = { chrome: { runtime: { getURL: () => 'chrome-extension://abc/', getManifest: () => ({ version: '1.3.0' }) }, bookmarks }, URL };
-  vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.x = { wanted, reconcile };`, box);
-  const { wanted, reconcile } = box.x;
+  vm.runInNewContext(`${fs.readFileSync(path.join(__dirname, '..', 'extension', 'sync.js'), 'utf8')}\nthis.x = { wanted, reconcile, layout, arrange };`, box);
+  const { wanted, reconcile, layout, arrange } = box.x;
   const item = (id, name, group = 'Apps') => ({ id, name, group, hidden: false, home: `http://10.0.0.2/${id}/`, internet: '' });
   const data = { groups: ['Apps', 'Server'], order: [], items: [{ id: '@home', dashboard: true, name: 'Server Home', group: '', hidden: false, home: 'http://10.0.0.2:8484/', internet: '' }, item('sonarr', 'Sonarr'), item('plex', 'Plex'), item('unraid', 'Unraid', 'Server')] };
   const flat = { which: 'home', groups: false, hidden: false };
@@ -1417,11 +1436,12 @@ test('bookmarks extension: follows the homepage order, or keeps the order you ar
   assert.ok(s.moved > 0);
   // Keeping your own order: it stays; a new app is added at the end, a renamed one renamed in place,
   // a removed one removed.
+  let was = await arrange('1', layout(data, flat), st(), null); // what a sync that follows the homepage notes down
   await bookmarks.move(kids('1')[3].id, { parentId: '1', index: 0 });
   data.items.push(item('radarr', 'Radarr'));
   data.items.find((i) => i.id === 'plex').name = 'Plex Media';
   data.items = data.items.filter((i) => i.id !== 'sonarr');
-  s = st(); await reconcile('1', wanted(data, flat), s, true);
+  s = st(); was = await arrange('1', layout(data, flat), s, was);
   assert.deepEqual(now(), ['Unraid', 'Server Home', 'Plex Media', 'Radarr']);
   assert.deepEqual([s.added, s.updated, s.moved, s.removed], [1, 1, 0, 1]);
 });
@@ -1705,4 +1725,115 @@ test('change password: a generated one can be changed after signing in, one from
   const far = { 'X-Forwarded-For': '203.0.113.77' }, w = client(base('auth'));
   assert.equal((await w('POST', '/api/login', { password: PW }, far)).status, 200);
   assert.equal((await w('GET', '/api/home', undefined, far)).json.auth.passwordFromEnv, false);
+});
+
+test('bookmark folders: saved on the server and sent to the extension', async () => {
+  const c = client(base('open'));
+  const put = (body, h) => c('PUT', '/api/bookmarks/order', body, h);
+  const file = path.join(tmp, 'open', 'settings.json');
+  const media = { id: '@fm3dia', name: '  Media \n stuff ', items: ['plex', 'plex', '@home', '../etc', 'backup-worker'] };
+  let r = await put({ order: ['@home', '@fm3dia', '@fgone', 'plex'], folders: [media, { id: '@f2', name: 'Two', items: ['plex', 'sonarr'] }] });
+  assert.equal(r.status, 200);
+  // One folder per app, tidy names, only real ids; a folder that isn't there leaves the order.
+  const saved = [{ id: '@fm3dia', name: 'Media stuff', items: ['plex', 'backup-worker'] }, { id: '@f2', name: 'Two', items: ['sonarr'] }];
+  assert.deepEqual(r.json.folders, saved);
+  assert.deepEqual(r.json.order, ['@home', '@fm3dia', 'plex']);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).bookmarkFolders, saved);
+  assert.deepEqual((await c('GET', '/api/home')).json.bookmarkFolders, saved);
+  assert.deepEqual((await c('GET', '/api/bookmarks')).json.folders, saved);
+  // Just the order: the folders stay.
+  assert.deepEqual((await put({ order: [] })).json.folders, saved);
+  // Refused without changing anything: no name, the same name twice, not a list, a made-up id.
+  for (const folders of [[{ id: '@f1', name: ' ', items: [] }], [{ id: '@f1', name: 'A', items: [] }, { id: '@f3', name: 'a', items: [] }], 'Media', [{ id: '__proto__', name: 'A', items: [] }]]) {
+    assert.equal((await put({ order: [], folders })).status, 400, JSON.stringify(folders));
+  }
+  assert.deepEqual((await c('GET', '/api/home')).json.bookmarkFolders, saved);
+
+  assert.deepEqual((await put({ order: [], folders: [] })).json.folders, []);
+  assert.equal('bookmarkFolders' in JSON.parse(fs.readFileSync(file, 'utf8')), false);
+
+});
+
+test('bookmark folders: the page and the extension put the same things in the same places', () => {
+  const vm = require('node:vm');
+  const { layout } = loadExtension({}, 'layout');
+  const src = fs.readFileSync(path.join(root, 'public', 'js', 'bookmarks-ui.js'), 'utf8');
+  const box = { state: { data: {} }, bmState: {} };
+  vm.runInNewContext(`${src.slice(src.indexOf("const BM_HOME = "), src.indexOf('// Every app and link with its home-network'))}\nthis.go = bmLayout;`, box);
+  const item = (id, group, dashboard) => ({ id, name: id[0].toUpperCase() + id.slice(1), group, hidden: false, home: `http://10.0.0.2/${id}/`, internet: '', ...(dashboard ? { name: 'Server Home', dashboard } : {}) });
+  const items = [item('@home', '', true), item('plex', 'Apps'), item('sonarr', 'Apps'), item('unraid', 'Server'), item('abs', 'media')];
+  const run = (order, folders, groups) => {
+    box.state.data = { bookmarkOrder: order, bookmarkFolders: folders, groups: ['Server', 'Apps', 'media'] }; box.bmState.groups = groups;
+    const page = (l) => l.map((x) => (x.items ? `${x.name}[${page(x.items)}]` : x.name)).join(',');
+    const ext = (l) => l.map((x) => (x.children ? `${x.title}[${ext(x.children)}]` : x.title)).join(',');
+    const a = page(box.go(items));
+    assert.equal(ext(layout({ items, order, folders, groups: ['Server', 'Apps', 'media'] }, { which: 'home', groups, hidden: false })), a);
+    return a;
+  };
+  const media = { id: '@f1', name: 'Media', items: ['sonarr', 'plex', 'gone'] }, none = { id: '@f2', name: 'Empty', items: [] };
+  assert.equal(run([], [], false), 'Server Home,Abs,Plex,Sonarr,Unraid');
+  assert.equal(run([], [media, none], false), 'Server Home,Media[Plex,Sonarr],Abs,Unraid');
+  assert.equal(run(['unraid', '@home', '@f1', 'sonarr'], [media], false), 'Unraid,Server Home,Media[Sonarr,Plex],Abs');
+  assert.equal(run(['unraid', '@home'], [media], false), 'Unraid,Server Home,Media[Plex,Sonarr],Abs');
+  // With a sub-folder per group: a folder named like a group holds both, and an emptied group has no folder.
+  assert.equal(run([], [media], true), 'Server Home,Media[Abs,Plex,Sonarr],Server[Unraid]');
+  assert.equal(run([], [{ ...media, name: 'TV', items: ['sonarr'] }], true), 'Server Home,TV[Sonarr],Server[Unraid],Apps[Plex],media[Abs]');
+});
+
+test('bookmarks extension: folders you make in the browser are remembered, and what is yours is left alone', async () => {
+  const { bookmarks: bm, show, find } = fakeBookmarks();
+  const { layout, arrange, reconcile, wanted } = loadExtension(bm, 'layout, arrange, reconcile, wanted');
+  const item = (id, name, group = 'Apps') => ({ id, name, group, hidden: false, home: `http://10.0.0.2/${id}/`, internet: `https://${id}.example.com/` });
+  const data = { groups: ['Apps'], order: [], folders: [], items: [item('grafana', 'Grafana'), item('plex', 'Plex'), item('sonarr', 'Sonarr')] };
+  const s = { which: 'home', groups: false, hidden: false };
+  let was = null, st;
+  const sync = async (d = data, o = s) => { st = { added: 0, updated: 0, moved: 0, removed: 0 }; was = JSON.parse(JSON.stringify(await arrange('1', layout(d, o), st, was))); return show(); };
+  const without = (id) => ({ ...data, items: data.items.filter((i) => i.id !== id) });
+
+  assert.equal(await sync(), 'Grafana,Plex,Sonarr');
+  // A folder of your own, two apps dragged in, and a bookmark of yours beside them.
+  const media = (await bm.create({ parentId: '1', index: 0, title: 'Media' })).id;
+  await bm.move(find('Plex'), { parentId: media }); await bm.move(find('Sonarr'), { parentId: media });
+  await bm.create({ parentId: media, title: 'IMDb', url: 'https://www.imdb.com/' });
+  await bm.create({ parentId: '1', title: 'Later' }); // still empty, but yours
+  const mine = 'Media[Plex,Sonarr,IMDb],Grafana,Later[]';
+  assert.equal(await sync(), mine);
+  assert.deepEqual(Object.values(st), [0, 0, 0, 0]);
+  // Renamed and re-addressed apps change where they are; new ones go at the end.
+  data.items[1] = { ...item('plex', 'Plex TV'), home: 'http://10.0.0.9/plex/' };
+  data.items.push(item('radarr', 'Radarr'));
+  assert.equal(await sync(), 'Media[Plex TV,Sonarr,IMDb],Grafana,Later[],Radarr');
+  // An app that goes away for a while comes back to the folder you had it in.
+  assert.equal(await sync(without('sonarr')), 'Media[Plex TV,IMDb],Grafana,Later[],Radarr');
+  assert.equal(st.removed, 1);
+  assert.equal(await sync(), 'Media[Plex TV,IMDb,Sonarr],Grafana,Later[],Radarr');
+  // So does one you deleted by accident.
+  await bm.remove(find('Plex TV'));
+  assert.equal(await sync(), 'Media[IMDb,Sonarr,Plex TV],Grafana,Later[],Radarr');
+
+  // Sub-folders per group turned on: what you placed stays, the rest moves into its group's folder...
+  assert.equal(await sync(data, { ...s, groups: true }), 'Media[IMDb,Sonarr,Plex TV],Later[],Apps[Grafana,Radarr]');
+  // ...follows the page when its group is renamed (the old folder goes)...
+  data.items = data.items.map((i) => ({ ...i, group: 'Tools' }));
+  assert.equal(await sync(data, { ...s, groups: true }), 'Media[IMDb,Sonarr,Plex TV],Later[],Tools[Grafana,Radarr]');
+  // ...and a name you gave that folder yourself is kept.
+  await bm.update(find('Tools'), { title: 'My tools' });
+  assert.equal(await sync(data, { ...s, groups: true }), 'Media[IMDb,Sonarr,Plex TV],Later[],My tools[Grafana,Radarr]');
+  // Home and internet addresses side by side.
+  assert.equal(await sync(data, { ...s, which: 'both' }), 'Media[IMDb,Sonarr,Plex TV],Later[],Home network[Grafana,Radarr],Internet[Grafana,Plex TV,Radarr,Sonarr]');
+
+  // A folder from the homepage arrives with its apps, and is renamed with it.
+  const other = fakeBookmarks(), y = loadExtension(other.bookmarks, 'layout, arrange');
+  const run = async (d, w) => JSON.parse(JSON.stringify(await y.arrange('1', y.layout(d, s), { added: 0, updated: 0, moved: 0, removed: 0 }, w)));
+  let w = await run(data, null);
+  w = await run({ ...data, folders: [{ id: '@f1', name: 'Media', items: ['plex', 'sonarr'] }] }, w);
+  assert.equal(other.show(), 'Grafana,Radarr,Media[Plex TV,Sonarr]');
+  w = await run({ ...data, folders: [{ id: '@f1', name: 'TV', items: ['plex', 'sonarr'] }] }, w);
+  assert.equal(other.show(), 'Grafana,Radarr,TV[Plex TV,Sonarr]');
+  await run(data, w); // the folder is deleted on the homepage
+  assert.equal(other.show(), 'Grafana,Radarr,Plex TV,Sonarr');
+
+  // Following the homepage instead: the folder is made to match it, yours included.
+  await reconcile('1', wanted({ ...data, folders: [{ id: '@f1', name: 'Media', items: ['plex'] }], order: ['@f1'] }, s), st);
+  assert.equal(show(), 'Media[Plex TV],Grafana,Radarr,Sonarr');
 });
