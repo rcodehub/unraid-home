@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const fsp = fs.promises;
 const net = require('net');
+const { fromTailnet } = require('./tailnet');
 const path = require('path');
 const totp = require('./totp');
 const { qr } = require('./qr');
@@ -153,7 +154,10 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
       secure = secure || /^https$/i.test(String(h['x-forwarded-proto'] || '').split(',')[0].trim()) || /"scheme":"https"/.test(h['cf-visitor'] || '');
     }
     const remote = viaProxy || !peerPrivate;
-    return (req._ci = { peer, peerPrivate, ip, viaProxy, remote, country: country || 'XX', secure });
+    // Through Tailscale Serve or TSDProxy: the proxy passes on a tailnet address. Anything that came through
+    // Cloudflare is from the internet, whatever address it claims.
+    const viaTailnet = trusted && viaProxy && fromTailnet(ip) && !h['cf-connecting-ip'] && !h['cf-ray'] && !h['cf-ipcountry'];
+    return (req._ci = { peer, peerPrivate, ip, viaProxy, viaTailnet, remote, country: country || 'XX', secure });
   }
 
   /* ---------------------------------------------------------- rate limits */
@@ -467,7 +471,9 @@ module.exports = function createSecurity({ configDir, readOnly, events, analytic
   }
 
   const geoAllowed = (ci) => {
-    if (!ci.remote) return true; // the LAN is never geo-filtered
+    // The LAN is never geo-filtered, nor are your own devices on Tailscale: nobody supplies a country for
+    // those, so an allow list would always refuse them. They still have to sign in.
+    if (!ci.remote || ci.viaTailnet) return true;
     if (S.geoAllow.size) return S.geoAllow.has(ci.country);
     return !S.geoBlock.has(ci.country);
   };

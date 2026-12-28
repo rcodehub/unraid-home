@@ -21,6 +21,9 @@
   <Requires/>
   <Date>2026-10-19</Date>
   <Changes>
+### 2026-12-28 — 1.22.2
+- The country filter no longer refuses your own devices on Tailscale.
+
 ### 2026-12-27 — 1.22.1
 - Make your own bookmark folders, such as Media (Bookmarks, Folders and order).
 - Update the bookmarks extension to 1.4.0 to get them. It can also remember folders you make in the browser.
@@ -30,11 +33,6 @@
 - Open apps by Home network, Tailnet or Internet.
 - Change your password under Settings, Signing in and access.
 - Proxies page: Select none / Select all.
-
-### 2026-12-21 — 1.20.0
-- Move apps between pages, and choose how tiles look (Theme, Tiles).
-- New Containers window: busiest apps, recent activity, disk space and problems.
-- Runs on Node.js 26, without npm: far fewer reported vulnerabilities.
 
 ### Earlier
 - Updating from 1.0: your home network no longer needs a login by default. Turn it back on under Settings, Signing in and access.

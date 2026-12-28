@@ -2,6 +2,11 @@
 
 Newest first, one section per release date, headed with the last version published that day. How things work is in the [guides](README.md#documentation).
 
+## 1.22.2 — 2026-12-28
+
+Fixed
+- With **Only let these countries in** set, opening the page through Tailscale Serve or TSDProxy was refused. Your tailnet devices now reach the login.
+
 ## 1.22.1 — 2026-12-27
 
 Added

@@ -1863,3 +1863,21 @@ test('the README, changelog and template notes stay short, and the newest versio
   assert.ok(notes.length < 1800, 'template notes');
   assert.ok(read('README.md').length < 6500, 'README');
 });
+
+test('tailscale: the country filter lets your tailnet devices reach the login, and nobody pretending to be one', async () => {
+  const url = 'http://127.0.0.1:18671';
+  start('src/server.js', { DOCKER_HOST: `unix://${SOCK}`, UPTIME_CHECKS: 'false', PORT: '18671', CONFIG_DIR: path.join(tmp, 'tailgeo'), GEO_ALLOW: 'US', PASSWORD: PW });
+  await waitFor(`${url}/api/health`);
+  const c = client(url);
+  const serve = { 'X-Forwarded-For': '100.70.1.2', 'X-Forwarded-Proto': 'https' };
+  assert.equal((await c('GET', '/login', undefined, serve)).status, 200);
+  assert.equal((await c('GET', '/login', undefined, { 'X-Forwarded-For': 'fd7a:115c:a1e0::5' })).status, 200);
+  assert.equal((await c('GET', '/api/home', undefined, serve)).status, 401, 'still has to sign in');
+  assert.equal((await c('POST', '/api/login', { password: PW }, serve)).status, 200);
+  const h = (await c('GET', '/api/home', undefined, serve)).json;
+  assert.deepEqual([h.remote, h.readOnly], [true, true]);
+  // The internet: no country, a tailnet address that isn't the last one, or one claimed through Cloudflare.
+  for (const far of [{ 'X-Forwarded-For': '203.0.113.9' }, { 'X-Forwarded-For': '100.70.1.2, 203.0.113.9' }, { 'CF-Connecting-IP': '100.70.1.2', 'CF-IPCountry': 'RU' }, { ...serve, 'CF-Ray': 'x' }, { ...serve, 'CF-IPCountry': 'RU' }]) {
+    assert.equal((await client(url)('GET', '/login', undefined, far)).status, 403, JSON.stringify(far));
+  }
+});

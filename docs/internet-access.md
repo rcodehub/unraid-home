@@ -100,7 +100,7 @@ Remember each hostname still needs the tunnel route (a wildcard `*.example.com` 
 
 ## Country and host filtering
 
-`GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic is never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
+`GEO_ALLOW=US,CA` (or `GEO_BLOCK=CN,RU`) filters internet visitors using Cloudflare's `CF-IPCountry` header; LAN traffic and your own devices on Tailscale are never filtered. `ALLOWED_HOSTS` restricts which host names may reach the app. Cloudflare's own WAF rules do the same job earlier, so use either or both.
 
 ## Tailscale: tailnet links
 
@@ -116,4 +116,6 @@ Good to know:
 
 - The page only reads container labels; it doesn't talk to Tailscale. If Tailscale renamed a machine because the name was taken (`plex-1`), or TSDProxy gets its names from its own list file instead of labels, enter the address on the tile.
 - `https://` addresses need **MagicDNS** and **HTTPS Certificates** turned on in the Tailscale admin console.
-- Tailscale Serve and TSDProxy are proxies, so opening **this page** through them counts as coming from the internet: sign in first, and Edit is only available on your home network. Tailnet addresses are never shown to anyone who isn't signed in with the password.
+- **Opening this page over Tailscale:** with Tailscale on the server itself, `http://<server's 100.x address or name>:8484` counts as your home network: no login by default, and Edit works.
+- Through **Tailscale Serve** or **TSDProxy** it counts as coming from the internet: sign in first, and Edit is only available on your home network. The country filter doesn't apply. Tailnet addresses are never shown to anyone who isn't signed in with the password.
+- If you filled in **Only answer to these host names** (`ALLOWED_HOSTS`), add the Tailscale name and `100.x` address you use, or they are refused.
