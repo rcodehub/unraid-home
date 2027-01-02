@@ -65,7 +65,7 @@ jobs:
 
       # main -> :latest and :<commit>; a tag like v1.2.0 -> :1.2.0, :1.2 and :latest
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGES }}
           tags: |
